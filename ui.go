@@ -816,7 +816,12 @@ type FilesData struct {
 }
 
 func (s *Server) pageFiles(w http.ResponseWriter, r *http.Request) {
-	s.renderFiles(w, r, r.FormValue("file"), nil, "", "")
+	file := r.FormValue("file")
+	// older links encoded the path twice (alerts%252Fx.yml)
+	if u, err := url.QueryUnescape(file); err == nil && strings.Contains(file, "%") {
+		file = u
+	}
+	s.renderFiles(w, r, file, nil, "", "")
 }
 
 func (s *Server) renderFiles(w http.ResponseWriter, r *http.Request, file string, content *string, flash, flashErr string) {
