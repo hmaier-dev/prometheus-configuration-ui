@@ -28,6 +28,9 @@ func main() {
 	if err != nil {
 		fatal("Anmeldung einrichten", err, "auth_mode", cfg.AuthMode)
 	}
+	if cfg.AuthMode == "oidc" {
+		go func() { _, _ = auth.oidcProvider(context.Background()) }()
+	}
 	settings := NewSettingsStore(cfg.DataDir)
 	webRoot, _ := fs.Sub(webFS, "web")
 	tmpl, err := loadTemplates(webRoot)
