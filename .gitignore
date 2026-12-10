@@ -2,3 +2,7 @@
 /promgui
 node_modules
 .env
+
+# lokale CA-Zertifikate
+certs/*
+!certs/README.txt

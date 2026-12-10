@@ -21,6 +21,8 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	// must run before anything opens a TLS connection
+	setupCACerts(env("EXTRA_CA_CERTS", "/certs"), cfg.DataDir)
 	auth, err := NewAuth(cfg)
 	if err != nil {
 		log.Fatal(err)
