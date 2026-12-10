@@ -78,37 +78,39 @@ Wer schon einen **oauth2-proxy** davor hat: `AUTH_MODE=proxy`, dann werden die H
 
 ### 3. Starten
 
-```bash
-cp .env.example .env
-```
-
-`.env` ausfüllen, dann:
+Die komplette Konfiguration steht in der `compose.yml` unter `environment:`. Werte eintragen
+(mindestens `BASE_URL`, `OIDC_*`, `GIT_REPO_URL`, `GIT_TOKEN`, `PROM_CONFIG_PATH`), dann:
 
 ```bash
 docker compose up -d --build
 ```
 
-### Gitea mit interner CA (SSL-Zertifikat)
+Hinweis: Wird die Git-Anbindung später in der UI gespeichert, liegen diese Werte in
+`/data/settings.json` und haben Vorrang vor der `compose.yml`. Wer alles nur über Compose
+steuern will, speichert dort nichts (oder löscht die Datei im Volume).
 
-Ist das Zertifikat von Gitea (oder vom OIDC-Provider) von einer internen CA ausgestellt, schlägt der Clone mit `server certificate verification failed` fehl. Dann:
+### SSL-Zertifikate (interne CA)
 
-1. Das **CA-Zertifikat** (Root, ggf. plus Intermediate, nicht das Server-Zertifikat) im PEM-Format nach `./certs/` legen, z.B. `./certs/firmen-ca.crt`. Die Datei beginnt mit `-----BEGIN CERTIFICATE-----`. Liegt es als DER vor (`.cer` aus Windows):
-   ```bash
-   openssl x509 -inform der -in firmen-ca.cer -out certs/firmen-ca.crt
-   ```
-   Die Kette des Servers lässt sich so anzeigen:
-   ```bash
-   openssl s_client -connect gitea.example.com:443 -showcerts </dev/null
-   ```
-2. `./certs` ist in der `docker-compose.yml` schon nach `/certs` gemountet. Container neu starten:
-   ```bash
-   docker compose up -d --force-recreate
-   ```
-3. Im Log muss stehen: `Zusätzliche CA aus /certs/firmen-ca.crt: <Name der CA>`.
+Die `compose.yml` mountet `/etc/ssl/certs` vom Host in den Container. Vertraut der Host
+eurer internen CA, vertraut ihr auch die App, für git, den OIDC-Login und die Gitea-API.
+Beim Start baut die App daraus ein Bundle (`/data/ca-bundle.pem`) und gibt es git und Go
+explizit mit. So spielt es keine Rolle, welche Distribution der Host hat:
 
-Die App baut beim Start aus System-CAs und `/certs` ein gemeinsames Bundle (`/data/ca-bundle.pem`) und nutzt es für git, OIDC und die Gitea-API. Root-Rechte oder `update-ca-certificates` braucht es nicht.
+| Host | Was gemountet werden muss |
+|---|---|
+| Debian, Ubuntu | `/etc/ssl/certs:/etc/ssl/certs:ro` (enthält `ca-certificates.crt`) |
+| RHEL, Rocky, Alma, Fedora | zusätzlich `/etc/pki/ca-trust/extracted/pem:/etc/pki/ca-trust/extracted/pem:ro`, weil `/etc/ssl/certs/ca-bundle.crt` dort nur ein Symlink ist |
 
-**Nicht** über `/etc/ssl/certs` mounten: Das überdeckt die System-CAs, und git meldet dann `error setting certificate file: /etc/ssl/cert.pem`.
+Im Log steht beim Start z.B. `CA-Zertifikate: 140 aus /etc/ssl/certs/ca-certificates.crt`.
+Zeigt eine Datei auf einen Pfad, der im Container fehlt, nennt eine `WARNUNG` den Mount, der fehlt.
+
+Alternativ lassen sich einzelne CA-Dateien (PEM) über `EXTRA_CA_CERTS` einbinden, z.B.
+`./firmen-ca.crt:/certs/firmen-ca.crt:ro` plus `EXTRA_CA_CERTS: /certs`.
+Die Server-Kette zeigt:
+
+```bash
+openssl s_client -connect gitea.example.com:443 -showcerts </dev/null
+```
 
 ### Wer darf die Git-Anbindung ändern?
 
@@ -162,7 +164,7 @@ targets/
 | `GIT_BOT_NAME`, `GIT_BOT_EMAIL` | | Committer-Identität |
 | `SYNC_INTERVAL` | `60s` | Wie oft der Stand aus Git geholt wird |
 | `DATA_DIR` | `/data` | Arbeitskopie, Entwürfe, Einstellungen |
-| `EXTRA_CA_CERTS` | `/certs` | Zusätzliche CA-Zertifikate (PEM-Datei oder Verzeichnis) |
+| `EXTRA_CA_CERTS` | `/certs` | Zusätzliche CA-Zertifikate (PEM-Datei oder Verzeichnis), optional |
 
 ## Wie kommen die Änderungen zu Prometheus?
 

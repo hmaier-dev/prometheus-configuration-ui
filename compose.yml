@@ -1,0 +1,71 @@
+services:
+  promgui:
+    build: .
+    image: promgui:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - promgui-data:/data            # Klon des Repos, Entwürfe der Nutzer, Einstellungen
+      # CA-Zertifikate vom Host (enthält z.B. die interne Firmen-CA).
+      # Debian/Ubuntu-Host: reicht so.
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      # RHEL/Rocky/Alma/Fedora-Host: dort sind die Dateien in /etc/ssl/certs nur
+      # Symlinks, deshalb zusätzlich das eigentliche Bundle mounten:
+      # - /etc/pki/ca-trust/extracted/pem:/etc/pki/ca-trust/extracted/pem:ro
+    environment:
+      # Öffentliche URL der UI (OIDC-Redirect: <BASE_URL>/auth/callback)
+      BASE_URL: https://promgui.example.com
+
+      # --- Anmeldung -------------------------------------------------------
+      # oidc  = Login über OIDC (z.B. Gitea, Keycloak, Authentik, Entra ID)
+      # proxy = Benutzer kommt per Header von einem vorgeschalteten oauth2-proxy
+      # none  = keine Anmeldung (nur lokal zum Testen!)
+      AUTH_MODE: oidc
+      OIDC_ISSUER: https://gitea.example.com/
+      OIDC_CLIENT_ID: ""
+      OIDC_CLIENT_SECRET: ""
+      # OIDC_SCOPES: openid,profile,email,groups
+      # OIDC_GROUPS_CLAIM: groups
+
+      # Wer darf die Git-Anbindung ändern? Beides leer = alle angemeldeten Nutzer.
+      # Benutzername oder E-Mail bzw. Gruppen aus dem OIDC-Claim, Komma-getrennt.
+      # Gitea liefert Orgs ("monitoring") und Teams ("monitoring:owners").
+      # Welche Gruppen ankommen, zeigt die Seite "Git-Anbindung" und das Log.
+      # ADMIN_USERS: alice,bob@example.com
+      # ADMIN_GROUPS: monitoring:owners
+
+      # Signiert die Session-Cookies (sonst Zufallswert in /data/session.key)
+      # SESSION_SECRET: bitte-langen-zufallswert-setzen
+
+      # Nur bei AUTH_MODE=proxy:
+      # PROXY_USER_HEADER: X-Forwarded-User
+      # PROXY_EMAIL_HEADER: X-Forwarded-Email
+      # PROXY_GROUPS_HEADER: X-Forwarded-Groups
+
+      # --- Git -------------------------------------------------------------
+      # Achtung: Wird die Git-Anbindung in der UI gespeichert, haben diese
+      # Werte aus /data/settings.json Vorrang. Datei löschen = wieder Compose.
+      GIT_REPO_URL: https://gitea.example.com/monitoring/prometheus-config.git
+      GIT_BRANCH: main
+      GIT_USERNAME: promgui-bot
+      GIT_TOKEN: ""
+      # Pfad der prometheus.yml im Repository
+      PROM_CONFIG_PATH: prometheus.yml
+      # Wo das Repo im Prometheus-Container liegt (für absolute Pfade in rule_files)
+      PROM_MOUNT_PATH: /etc/prometheus
+      # direct = direkt auf den Branch pushen, pr = Branch + Pull Request in Gitea
+      COMMIT_MODE: direct
+      # Nur nötig, wenn Gitea nicht unter der Basis der Repo-URL läuft
+      # GITEA_URL: https://gitea.example.com
+      GIT_BOT_NAME: Prometheus Config UI
+      GIT_BOT_EMAIL: promgui-bot@example.com
+      # SYNC_INTERVAL: 60s
+
+      # --- TLS (optional) --------------------------------------------------
+      # Zusätzliche CA-Zertifikate (PEM-Datei oder Verzeichnis), falls die
+      # Firmen-CA nicht schon im gemounteten /etc/ssl/certs liegt.
+      # EXTRA_CA_CERTS: /certs
+
+volumes:
+  promgui-data: {}
