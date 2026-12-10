@@ -8,6 +8,9 @@ services:
     env_file: .env
     volumes:
       - promgui-data:/data   # Klon des Repos, Entwürfe der Nutzer, Einstellungen
+      # Interne CA (z.B. für Gitea mit Firmen-Zertifikat): PEM-Dateien nach ./certs legen.
+      # NICHT über /etc/ssl/certs mounten, das versteckt die System-CAs.
+      - ./certs:/certs:ro
 
 volumes:
   promgui-data: {}

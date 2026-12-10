@@ -88,6 +88,28 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+### Gitea mit interner CA (SSL-Zertifikat)
+
+Ist das Zertifikat von Gitea (oder vom OIDC-Provider) von einer internen CA ausgestellt, schlägt der Clone mit `server certificate verification failed` fehl. Dann:
+
+1. Das **CA-Zertifikat** (Root, ggf. plus Intermediate, nicht das Server-Zertifikat) im PEM-Format nach `./certs/` legen, z.B. `./certs/firmen-ca.crt`. Die Datei beginnt mit `-----BEGIN CERTIFICATE-----`. Liegt es als DER vor (`.cer` aus Windows):
+   ```bash
+   openssl x509 -inform der -in firmen-ca.cer -out certs/firmen-ca.crt
+   ```
+   Die Kette des Servers lässt sich so anzeigen:
+   ```bash
+   openssl s_client -connect gitea.example.com:443 -showcerts </dev/null
+   ```
+2. `./certs` ist in der `docker-compose.yml` schon nach `/certs` gemountet. Container neu starten:
+   ```bash
+   docker compose up -d --force-recreate
+   ```
+3. Im Log muss stehen: `Zusätzliche CA aus /certs/firmen-ca.crt: <Name der CA>`.
+
+Die App baut beim Start aus System-CAs und `/certs` ein gemeinsames Bundle (`/data/ca-bundle.pem`) und nutzt es für git, OIDC und die Gitea-API. Root-Rechte oder `update-ca-certificates` braucht es nicht.
+
+**Nicht** über `/etc/ssl/certs` mounten: Das überdeckt die System-CAs, und git meldet dann `error setting certificate file: /etc/ssl/cert.pem`.
+
 ### Wer darf die Git-Anbindung ändern?
 
 Bearbeiten und Committen darf jeder angemeldete Benutzer. Die Seite **Git-Anbindung**
@@ -140,6 +162,7 @@ targets/
 | `GIT_BOT_NAME`, `GIT_BOT_EMAIL` | | Committer-Identität |
 | `SYNC_INTERVAL` | `60s` | Wie oft der Stand aus Git geholt wird |
 | `DATA_DIR` | `/data` | Arbeitskopie, Entwürfe, Einstellungen |
+| `EXTRA_CA_CERTS` | `/certs` | Zusätzliche CA-Zertifikate (PEM-Datei oder Verzeichnis) |
 
 ## Wie kommen die Änderungen zu Prometheus?
 
