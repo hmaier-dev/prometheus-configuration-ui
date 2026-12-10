@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .input { @apply block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm shadow-sm placeholder:text-slate-400 focus:border-prom focus:outline-none focus:ring-1 focus:ring-prom disabled:bg-slate-50; }
+  .input.code { @apply font-mono text-xs leading-5; }
+  .label { @apply mb-1 block text-xs font-medium text-slate-600; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-1.5 rounded-md bg-prom px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-prom-dark disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-ghost { @apply inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50; }
+  .icon-btn { @apply inline-grid h-7 w-7 place-items-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-900; }
+  .card { @apply rounded-lg border border-slate-200 bg-white shadow-sm; }
+  .badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium; }
+  .nav-item { @apply flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900; }
+  .nav-active { @apply bg-orange-50 font-medium text-prom hover:bg-orange-50; }
+}
+[x-cloak] { display: none !important; }

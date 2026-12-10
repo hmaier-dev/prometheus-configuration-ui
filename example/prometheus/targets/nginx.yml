@@ -1,0 +1,3 @@
+- targets: ['web-01:9113', 'web-02:9113']
+  labels:
+    team: web

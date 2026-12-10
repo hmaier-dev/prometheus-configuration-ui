@@ -1,0 +1,171 @@
+# Prometheus Config UI (POC)
+
+Web-Oberfläche zum Bearbeiten der Prometheus-Konfiguration: **Scrape-Jobs, Alerts/Recording Rules,
+Targets (file_sd) und globale Einstellungen**. Datenbasis ist immer das Git-Repository (Gitea);
+Änderungen werden aus der UI heraus committet, mit dem angemeldeten Benutzer als Autor.
+
+![Jobs](docs/jobs.png)
+
+## Was kann es?
+
+| Bereich | Was geht in der UI |
+|---|---|
+| **Scrape-Jobs** | Anlegen, duplizieren, löschen. Formular für Intervall, Timeout, Pfad, Scheme, `honor_labels`, Params, statische Targets mit Labels, `file_sd_configs`, Basic Auth / Bearer, TLS, `relabel_configs` / `metric_relabel_configs`. Alles andere (Kubernetes-/Consul-/DNS-SD, oauth2, Limits …) als YAML-Feld mit Vorlagen. |
+| **Alerts & Regeln** | Regeldateien aus `rule_files` (auch Globs), Gruppen, Alerts und Recording Rules. Severity per Klick, Labels, Annotations (mehrzeilig, Templates), neue Regeldatei inkl. Eintrag in `rule_files`. |
+| **Targets** | file_sd-Dateien (YAML/JSON) bearbeiten, Übersicht aller statischen Targets. |
+| **Global & Weiteres** | `global` (Intervalle, `external_labels`), `rule_files`, sowie `alerting`, `remote_write`, `storage` usw. als YAML-Blöcke. |
+| **YAML-Dateien** | Experten-Modus: jede Datei als Text bearbeiten. |
+| **Änderungen** | Diff aller eigenen Änderungen, Prüfung mit `promtool`, Commit & Push **oder** Pull Request in Gitea. |
+| **Historie** | `git log` mit Autor, Datum, Link zum Commit in Gitea, filterbar nach Datei. |
+| **Git-Anbindung** | Repo-URL, Branch, Token, Pfad der `prometheus.yml`, Direkt-Commit vs. PR, Verbindungstest. |
+
+![Regel bearbeiten](docs/rule-edit.png)
+
+### Wer steht im Commit?
+
+* **Author** = der per OIDC angemeldete Benutzer (Name + E-Mail aus dem ID-Token).
+  Gitea ordnet den Commit über die E-Mail dem Benutzerkonto zu (Avatar, Profil-Link).
+* **Committer** = der Service-Account (`GIT_BOT_NAME` / `GIT_BOT_EMAIL`), dessen Token pusht.
+* Im Commit steht zusätzlich der Trailer `Changed-Via: Prometheus Config UI`.
+
+```
+bbf06d6  Author: erika <erika@example.com>   Committer: Prometheus Config UI
+         Webserver web-03 ins Monitoring aufgenommen
+```
+
+### Ablauf für die Nutzer
+
+1. Im Browser bearbeiten → „Übernehmen“. Die Änderung ist jetzt ein **persönlicher Entwurf**
+   (überlebt Neustarts, andere sehen ihn nicht).
+2. Unter **Änderungen** den Diff ansehen, ggf. „Prüfen“, Commit-Nachricht anpassen
+   (wird automatisch aus den Aktionen vorbelegt, z.B. „Alert hinzugefügt: DiskFull“).
+3. **Commit & Push** bzw. **Pull Request erstellen**. Vorher läuft immer
+   `promtool check config` + `promtool check rules`. Bei Fehlern wird **nichts** committet.
+
+![Änderungen](docs/changes.png)
+
+### Sicherheitsnetze
+
+* **Validierung** mit `promtool` (im Image enthalten) vor jedem Commit.
+* **Konflikterkennung:** Hat jemand dieselbe Datei inzwischen direkt im Git geändert, wird der Commit
+  abgelehnt und die Datei in der UI als Konflikt markiert. Es wird nie etwas überschrieben.
+* **Kommentare und Formatierung bleiben erhalten:** Änderungen werden knotenweise in das bestehende YAML
+  eingearbeitet (inkl. Kommentaren, Reihenfolge und Leerzeilen). Der Git-Diff zeigt nur, was sich wirklich geändert hat.
+* Das Token liegt nie in `.git/config` und taucht nicht in der Prozessliste auf (Übergabe per `GIT_CONFIG_*`-Umgebung).
+* Session-Cookies sind HMAC-signiert, `HttpOnly`, `SameSite=Lax`. Schreibende API-Aufrufe brauchen zusätzlich einen eigenen Header (CSRF-Schutz).
+
+## Schnellstart mit Gitea
+
+### 1. Service-Account + Token (zum Pushen)
+
+* In Gitea einen Benutzer z.B. `promgui-bot` anlegen und ihm **Schreibrechte** auf das Config-Repo geben
+  (Collaborator oder Team mit Write).
+* Als dieser Benutzer: *Einstellungen → Anwendungen → Token generieren*, Berechtigung
+  **repository: Read and Write**. Das ist `GIT_TOKEN`.
+
+### 2. OAuth2-Anwendung (für den Login, Gitea ist OIDC-Provider)
+
+* *Site-Administration → Integrationen → Anwendungen* (oder in den Org-/User-Einstellungen):
+  neue OAuth2-Anwendung, **Redirect URI** `https://<promgui-host>/auth/callback`, „Vertraulicher Client“.
+* Client-ID / Secret → `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`, `OIDC_ISSUER=https://gitea.example.com/`
+  (mit abschließendem `/`, genau wie `ROOT_URL` von Gitea).
+* Gitea liefert im Scope `groups` die Orgs/Teams mit (`monitoring`, `monitoring:owners`).
+  Damit kann `ADMIN_GROUPS` steuern, wer die Git-Anbindung ändern darf.
+
+Jeder andere OIDC-Provider (Keycloak, Authentik, Entra ID, …) funktioniert genauso.
+Wer schon einen **oauth2-proxy** davor hat: `AUTH_MODE=proxy`, dann werden die Header
+`X-Forwarded-Preferred-Username`, `X-Forwarded-Email`, `X-Forwarded-Groups` gelesen.
+
+### 3. Starten
+
+```bash
+cp .env.example .env
+```
+
+`.env` ausfüllen, dann:
+
+```bash
+docker compose up -d --build
+```
+
+Die UI läuft auf Port 8080 (dahinter am besten ein Reverse Proxy mit TLS, `BASE_URL` entsprechend setzen).
+Fehlt etwas an der Git-Anbindung, landet man direkt auf der Seite **Git-Anbindung** und kann sie dort einrichten.
+Dort gespeicherte Werte liegen in `/data/settings.json` und haben Vorrang vor den Umgebungsvariablen.
+
+### Repo-Layout
+
+Erwartet wird nur, dass die `prometheus.yml` irgendwo im Repo liegt (`PROM_CONFIG_PATH`).
+Regel- und Target-Dateien werden aus `rule_files` und `file_sd_configs` aufgelöst, relativ zur
+`prometheus.yml`. Absolute Pfade wie `/etc/prometheus/rules/*.yml` werden über `PROM_MOUNT_PATH`
+auf das Repo abgebildet. Ein Beispiel liegt in [`example/`](example/).
+
+```
+prometheus.yml
+rules/
+  node.yml
+targets/
+  nginx.yml
+```
+
+## Konfiguration (Umgebungsvariablen)
+
+| Variable | Default | Bedeutung |
+|---|---|---|
+| `BASE_URL` | `http://localhost:8080` | Öffentliche URL (OIDC-Redirect, Secure-Cookies bei https) |
+| `AUTH_MODE` | `oidc` | `oidc`, `proxy` oder `none` (nur Test!) |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | OIDC-Provider |
+| `OIDC_SCOPES` | `openid,profile,email,groups` | |
+| `OIDC_GROUPS_CLAIM` | `groups` | Claim mit Gruppen |
+| `ADMIN_USERS` / `ADMIN_GROUPS` | leer = alle | Wer darf die Git-Anbindung ändern |
+| `SESSION_SECRET` | zufällig, in `/data` | Schlüssel für Session-Cookies |
+| `GIT_REPO_URL`, `GIT_BRANCH` | `main` | Config-Repository (HTTPS) |
+| `GIT_USERNAME`, `GIT_TOKEN` | | Service-Account und Token |
+| `PROM_CONFIG_PATH` | `prometheus.yml` | Pfad der Hauptdatei im Repo |
+| `PROM_MOUNT_PATH` | `/etc/prometheus` | Mount-Pfad im Prometheus-Container |
+| `COMMIT_MODE` | `direct` | `direct` oder `pr` |
+| `GITEA_URL` | aus Repo-URL | Nur nötig, wenn Gitea unter anderem Pfad läuft |
+| `GIT_BOT_NAME`, `GIT_BOT_EMAIL` | | Committer-Identität |
+| `SYNC_INTERVAL` | `60s` | Wie oft der Stand aus Git geholt wird |
+| `DATA_DIR` | `/data` | Arbeitskopie, Entwürfe, Einstellungen |
+
+## Wie kommen die Änderungen zu Prometheus?
+
+Das ist bewusst nicht Teil der UI, denn die Wahrheit liegt im Git. Übliche Wege:
+
+* CI/CD (Gitea Actions, Ansible …) deployt bei Push auf `main` und ruft `POST /-/reload` auf
+  (Prometheus mit `--web.enable-lifecycle`).
+* Ein git-sync-Sidecar neben Prometheus zieht das Repo und triggert den Reload.
+
+file_sd-Dateien liest Prometheus ohne Reload neu ein.
+
+## Entwicklung
+
+```bash
+make test
+```
+
+```bash
+make run-dev REPO=file:///pfad/zu/einem/bare-repo.git PROM_CONFIG_PATH=prometheus/prometheus.yml
+```
+
+* Backend: Go (stdlib `net/http`, `yaml.v3`, `go-oidc`), Git über die `git`-CLI.
+* Frontend: Alpine.js + Tailwind, ohne Build-Kette zur Laufzeit. CSS liegt fertig gebaut in `web/app.css`,
+  `make css` nur nach Änderungen an Klassen. Alles ist per `go:embed` im Binary, es wird kein CDN benötigt.
+
+| Datei | Inhalt |
+|---|---|
+| `main.go` | Server, Routing, periodischer Git-Sync |
+| `auth.go` | OIDC-Login (PKCE), Proxy-Header-Modus, signierte Sessions |
+| `git.go` | Clone/Sync, Commit mit Author/Committer, Push, Gitea-PR-API |
+| `drafts.go` | Persönliche Entwürfe pro Benutzer (persistiert in `/data/drafts`) |
+| `yamlutil.go` | Kommentar-erhaltendes Mergen von JSON in bestehendes YAML |
+| `handlers.go` | REST-API, Auflösung von rule_files/file_sd, promtool-Validierung |
+| `web/` | UI (index.html, app.js, app.css, vendor/) |
+
+## Grenzen des POC / nächste Schritte
+
+* Nur HTTPS-Remotes mit Token (kein SSH).
+* Entwürfe sind pro Benutzer; gleichzeitige Änderungen an *derselben* Datei werden erkannt, aber nicht automatisch gemergt.
+* Keine feingranularen Rechte (wer darf welchen Job/Regeldatei ändern). Schutz des `main`-Branches lässt sich über den PR-Modus plus Branch Protection in Gitea abbilden.
+* Alertmanager-Konfiguration (`alertmanager.yml`, Routing/Receiver) ist noch nicht als Formular umgesetzt, nur über den YAML-Editor.
+* Ideen: PromQL-Vorschau gegen die laufende Prometheus-API, Alert-Templates/Katalog, Reload-Webhook nach Commit.
