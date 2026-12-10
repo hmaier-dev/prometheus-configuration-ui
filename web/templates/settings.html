@@ -28,7 +28,7 @@
 
   <form class="card p-5" hx-post="/settings/save" hx-target="body">
   <fieldset class="space-y-4" {{if not $.IsAdmin}}disabled{{end}}>
-    <div class="grid gap-4 sm:grid-cols-[1fr_180px]">
+    <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
       <div><label class="label">Repository-URL (HTTPS)</label><input class="input" name="repoUrl" value="{{.S.RepoURL}}" placeholder="https://gitea.example.com/monitoring/prometheus-config.git"></div>
       <div><label class="label">Branch</label><input class="input" name="branch" value="{{.S.Branch}}" placeholder="main"></div>
     </div>
