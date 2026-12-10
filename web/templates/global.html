@@ -1,0 +1,40 @@
+{{define "global"}}{{with .Data}}
+<div class="max-w-4xl space-y-6">
+  <h1 class="text-xl font-semibold">Global & weitere Bereiche</h1>
+  {{template "form_error" .Error}}
+  <form class="card space-y-4 p-5" hx-post="/global/save" hx-target="body">
+    <h2 class="font-semibold">global</h2>
+    <div class="grid gap-4 sm:grid-cols-3">
+      <div><label class="label">scrape_interval</label><input class="input" name="scrape_interval" value="{{.ScrapeInterval}}" placeholder="1m"></div>
+      <div><label class="label">scrape_timeout</label><input class="input" name="scrape_timeout" value="{{.ScrapeTimeout}}" placeholder="10s"></div>
+      <div><label class="label">evaluation_interval</label><input class="input" name="evaluation_interval" value="{{.EvaluationInterval}}" placeholder="1m"></div>
+    </div>
+    <div><label class="label">external_labels <span class="font-normal text-slate-400">– hängen an allen Zeitreihen/Alerts, eine Zeile pro Label: name=wert</span></label>
+      <textarea class="input code" rows="{{rows .ExternalLabels 2}}" name="external_labels" placeholder="cluster=prod-1">{{.ExternalLabels}}</textarea></div>
+    <div><label class="label">Weitere globale Parameter (YAML)</label>
+      <textarea class="input code" rows="{{rows .ExtraYAML 2}}" name="extra_yaml" placeholder="query_log_file: /prometheus/query.log">{{.ExtraYAML}}</textarea></div>
+    <div><label class="label">rule_files <span class="font-normal text-slate-400">– eine Datei/Glob pro Zeile, relativ zur prometheus.yml</span></label>
+      <textarea class="input code" rows="{{rows .RuleFiles 2}}" name="rule_files">{{.RuleFiles}}</textarea></div>
+    <div class="flex justify-end"><button type="submit" class="btn-primary">Speichern</button></div>
+  </form>
+
+  <div id="sections" class="space-y-6">{{range .Sections}}{{template "section" .}}{{end}}</div>
+
+  {{if .AddableSections}}
+  <div class="flex items-center gap-2">
+    <select class="input w-64" name="key" id="newsec">{{range .AddableSections}}<option>{{.}}</option>{{end}}</select>
+    <button class="btn" hx-get="/global/section/new" hx-include="#newsec" hx-target="#sections" hx-swap="beforeend">+ Bereich hinzufügen</button>
+  </div>
+  {{end}}
+</div>
+{{end}}{{end}}
+
+{{define "section"}}
+<form class="card space-y-2 p-5" hx-post="/global/section/save" hx-target="body">
+  <input type="hidden" name="key" value="{{.Key}}">
+  <div class="flex items-center"><h2 class="font-mono font-semibold">{{.Key}}</h2>
+    <button type="button" class="btn-ghost ml-auto text-xs text-red-600" hx-post="/global/section/delete?key={{q .Key}}" hx-target="body" hx-confirm="Bereich „{{.Key}}“ komplett entfernen?">Entfernen</button></div>
+  <textarea class="input code" rows="{{rows .YAML 4}}" name="yaml" spellcheck="false">{{.YAML}}</textarea>
+  <div class="flex justify-end"><button type="submit" class="btn-primary">Speichern</button></div>
+</form>
+{{end}}

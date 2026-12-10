@@ -26,12 +26,18 @@ func main() {
 		log.Fatal(err)
 	}
 	settings := NewSettingsStore(cfg.DataDir)
+	webRoot, _ := fs.Sub(webFS, "web")
+	tmpl, err := loadTemplates(webRoot)
+	if err != nil {
+		log.Fatal(err)
+	}
 	srv := &Server{
 		cfg:      cfg,
 		auth:     auth,
 		settings: settings,
 		repo:     NewRepo(filepath.Join(cfg.DataDir, "repo"), settings),
 		drafts:   NewDraftStore(filepath.Join(cfg.DataDir, "drafts")),
+		tmpl:     tmpl,
 	}
 
 	// keep the working copy in sync with the remote
@@ -50,12 +56,8 @@ func main() {
 
 	mux := http.NewServeMux()
 	srv.routes(mux)
-	static, _ := fs.Sub(webFS, "web")
+	static, _ := fs.Sub(webFS, "web/static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFileFS(w, r, static, "index.html")
-	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /auth/login", auth.HandleLogin)
 	mux.HandleFunc("GET /auth/callback", auth.HandleCallback)
@@ -83,7 +85,7 @@ func main() {
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			log.Printf("%s %s", r.Method, r.URL.RequestURI())
+			log.Printf("%s %s", r.Method, r.URL.Path)
 		}
 		next.ServeHTTP(w, r)
 	})

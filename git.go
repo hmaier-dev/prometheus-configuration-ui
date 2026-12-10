@@ -142,16 +142,18 @@ func (r *Repo) syncLocked(ctx context.Context) error {
 	return nil
 }
 
-func (r *Repo) Status() map[string]any {
+type RepoStatus struct {
+	Ready     bool
+	LastError string
+	LastSync  time.Time
+	Head      *CommitInfo
+}
+
+func (r *Repo) Status() RepoStatus {
 	r.stMu.RLock()
 	defer r.stMu.RUnlock()
-	st := map[string]any{"lastError": r.lastErr, "head": r.head}
-	if !r.lastSync.IsZero() {
-		st["lastSync"] = r.lastSync.Format(time.RFC3339)
-	}
 	_, err := os.Stat(filepath.Join(r.dir, ".git"))
-	st["ready"] = err == nil && r.head != nil
-	return st
+	return RepoStatus{Ready: err == nil && r.head != nil, LastError: r.lastErr, LastSync: r.lastSync, Head: r.head}
 }
 
 // TestConnection checks whether the remote and branch are reachable with the given settings.

@@ -1,0 +1,105 @@
+{{define "layout"}}<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · Prometheus Config</title>
+  <meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true,"scrollBehavior":"auto"}'>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23e6522c'/><path d='M7 22h18v3H7zm2-4h14l-3-11-4 6-4-6z' fill='white'/></svg>">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx.min.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800" hx-boost="true" hx-indicator="#busy">
+<header class="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-slate-200 bg-white px-4 shadow-sm">
+  <a href="/jobs" class="flex items-center gap-2 font-semibold">
+    <span class="grid h-8 w-8 place-items-center rounded-full bg-prom text-white">
+      <svg viewBox="0 0 32 32" class="h-5 w-5" fill="currentColor"><path d="M7 22h18v3H7zm2-4h14l-3-11-4 6-4-6z"/></svg>
+    </span>
+    <span>Prometheus Config</span>
+  </a>
+  {{with .Repo.Head}}
+  <div class="hidden items-center gap-2 text-xs text-slate-500 md:flex">
+    <span class="badge bg-slate-100 text-slate-700">{{$.Settings.Branch}}</span>
+    <span class="font-mono">{{short .SHA}}</span>
+    <span class="max-w-xs truncate">{{.Subject}}</span>
+  </div>
+  {{end}}
+  <div class="ml-auto flex items-center gap-2">
+    <button class="btn-ghost" hx-post="/sync" hx-swap="none" title="Neuesten Stand aus Git holen">⟳ Sync</button>
+    <a href="/changes" class="btn {{if .Drafts}}!border-prom !text-prom{{end}}">
+      Änderungen <span class="badge {{if .Drafts}}bg-prom text-white{{else}}bg-slate-100{{end}}">{{len .Drafts}}</span>
+    </a>
+    <div class="flex items-center gap-2 border-l border-slate-200 pl-3 text-sm">
+      <span class="grid h-8 w-8 place-items-center rounded-full bg-slate-200 font-semibold text-slate-600">{{initial .User.Name}}</span>
+      <div class="hidden leading-tight sm:block">
+        <div class="font-medium">{{.User.Name}}</div>
+        <div class="text-xs text-slate-500">{{.User.Email}}</div>
+      </div>
+      {{if eq .AuthMode "oidc"}}<a href="/auth/logout" hx-boost="false" class="btn-ghost">Abmelden</a>{{end}}
+    </div>
+  </div>
+</header>
+
+<div class="flex">
+  <nav class="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-56 shrink-0 flex-col gap-1 border-r border-slate-200 bg-white p-3 md:flex">
+    {{range .Nav}}
+    <a href="/{{.View}}" class="nav-item {{if eq .View $.View}}nav-active{{end}}"><span>{{.Icon}}</span><span>{{.Label}}</span></a>
+    {{end}}
+    <div class="my-2 border-t border-slate-200"></div>
+    <a href="/changes" class="nav-item {{if eq .View "changes"}}nav-active{{end}}"><span>📝</span><span>Änderungen</span>
+      {{if .Drafts}}<span class="badge ml-auto bg-prom text-white">{{len .Drafts}}</span>{{end}}</a>
+    <a href="/history" class="nav-item {{if eq .View "history"}}nav-active{{end}}"><span>🕓</span><span>Historie</span></a>
+    <a href="/settings" class="nav-item {{if eq .View "settings"}}nav-active{{end}}"><span>🔗</span><span>Git-Anbindung</span></a>
+    <div class="mt-auto text-[11px] leading-snug text-slate-400">
+      <div>Datenbasis: Git-Repository</div>
+      {{if not .Repo.LastSync.IsZero}}<div>Letzter Sync: {{fmtTime .Repo.LastSync}}</div>{{end}}
+      {{if not .Promtool}}<div class="text-amber-600">promtool fehlt – nur YAML-Prüfung</div>{{end}}
+    </div>
+  </nav>
+
+  <main id="main" class="min-w-0 flex-1 p-4 md:p-6">
+    <nav class="mb-4 flex flex-wrap gap-1 md:hidden">
+      {{range .Nav}}<a href="/{{.View}}" class="nav-item {{if eq .View $.View}}nav-active{{end}}">{{.Icon}} {{.Label}}</a>{{end}}
+      <a href="/history" class="nav-item">🕓 Historie</a><a href="/settings" class="nav-item">🔗 Git</a>
+    </nav>
+    {{.Content}}
+  </main>
+</div>
+
+<div id="panel"></div>
+
+<div id="toasts" class="fixed right-4 top-16 z-50 flex w-96 flex-col gap-2">
+  {{if .Flash}}<div data-autohide class="rounded-md bg-slate-800 px-4 py-3 text-sm text-white shadow-lg" onclick="this.remove()">{{.Flash}}</div>{{end}}
+  {{if .FlashErr}}<div class="cursor-pointer rounded-md bg-red-600 px-4 py-3 text-sm text-white shadow-lg" onclick="this.remove()" title="Klicken zum Schließen">{{.FlashErr}}</div>{{end}}
+</div>
+<div id="busy" class="htmx-indicator fixed left-0 right-0 top-14 z-50 h-0.5 animate-pulse bg-prom"></div>
+
+<script>
+  // close the side panel with Escape, hide success messages after a few seconds
+  document.onkeydown = (e) => { if (e.key === 'Escape') closePanel(); };
+  function closePanel() { document.getElementById('panel').innerHTML = ''; }
+  setTimeout(() => document.querySelectorAll('[data-autohide]').forEach((e) => e.remove()), 4000);
+  if (!window.promguiInit) {
+    window.promguiInit = true;
+    document.body.addEventListener('htmx:responseError', (e) => {
+      const t = document.createElement('div');
+      t.className = 'cursor-pointer rounded-md bg-red-600 px-4 py-3 text-sm text-white shadow-lg';
+      t.textContent = 'Fehler: ' + (e.detail.xhr.responseText || e.detail.xhr.statusText);
+      t.onclick = () => t.remove();
+      document.getElementById('toasts').appendChild(t);
+    });
+  }
+</script>
+</body>
+</html>{{end}}
+
+{{define "not_ready"}}
+<div class="card mx-auto max-w-xl p-8 text-center">
+  <h2 class="mb-2 text-lg font-semibold">Noch kein Git-Repository verbunden</h2>
+  <p class="mb-4 text-sm text-slate-600">{{if .Repo.LastError}}{{.Repo.LastError}}{{else}}Bitte zuerst die Git-Anbindung konfigurieren.{{end}}</p>
+  <a class="btn-primary" href="/settings">Git-Anbindung einrichten</a>
+</div>
+{{end}}
+
+{{define "panel_close"}}<button type="button" class="icon-btn ml-auto" onclick="closePanel()" title="Schließen (Esc)">✕</button>{{end}}
+{{define "form_error"}}{{if .}}<div class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{{.}}</div>{{end}}{{end}}

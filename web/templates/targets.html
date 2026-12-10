@@ -1,0 +1,55 @@
+{{define "targets"}}{{with .Data}}
+<h1 class="mb-1 text-xl font-semibold">Targets</h1>
+<p class="mb-4 text-sm text-slate-500">Datei-basierte Service Discovery (<code>file_sd_configs</code>) und statische Targets der Jobs. file_sd-Dateien lädt Prometheus ohne Neustart.</p>
+
+<h2 class="mb-2 mt-6 font-semibold">Datei-basierte Targets</h2>
+{{if not .Files}}<p class="card p-4 text-sm text-slate-500">Kein Job nutzt <code>file_sd_configs</code>. Im Job-Editor unter „Targets“ kann eine Datei eingetragen werden.</p>{{end}}
+<div class="grid gap-3 lg:grid-cols-2">
+  {{range .Files}}
+  <div class="card p-4">
+    <div class="mb-2 flex items-center gap-2">
+      <span class="font-mono text-sm font-semibold">{{.Path}}</span>
+      {{if $.IsDraft .Path}}<span class="badge bg-amber-100 text-amber-800">geändert</span>{{end}}
+      {{if not .Exists}}<span class="badge bg-red-100 text-red-700">fehlt noch</span>{{end}}
+      <button class="btn ml-auto text-xs" hx-get="/targets/edit?file={{q .Path}}" hx-target="#panel">{{if .Exists}}Bearbeiten{{else}}Anlegen{{end}}</button>
+    </div>
+    {{if .UsedBy}}<div class="mb-2 text-xs text-slate-500">Verwendet von: {{range $i, $j := .UsedBy}}{{if $i}}, {{end}}{{$j}}{{end}}</div>{{end}}
+    {{if .ParseError}}<div class="text-sm text-red-700">{{.ParseError}}</div>{{end}}
+    {{range .Groups}}
+    <div class="mb-2 rounded border border-slate-100 bg-slate-50 p-2">
+      <div class="flex flex-wrap gap-1">{{range .Targets}}<code class="rounded bg-white px-1.5 py-0.5 text-[11px] shadow-sm">{{.}}</code>{{end}}</div>
+      {{if .Labels}}<div class="mt-1 font-mono text-[11px] text-sky-700">{{.Labels}}</div>{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+
+<h2 class="mb-2 mt-8 font-semibold">Statische Targets in Jobs</h2>
+<div class="card divide-y divide-slate-100">
+  {{range .Jobs}}
+  <div class="flex items-start gap-3 px-4 py-2">
+    <button class="w-48 shrink-0 truncate text-left text-sm font-medium hover:text-prom" hx-get="/jobs/edit?i={{.Index}}" hx-target="#panel">{{.Name}}</button>
+    <div class="flex flex-wrap gap-1">{{range .Targets}}<code class="rounded bg-slate-50 px-1.5 py-0.5 text-[11px]">{{.}}</code>{{end}}</div>
+  </div>
+  {{else}}<p class="p-4 text-sm text-slate-400">Keine statischen Targets.</p>{{end}}
+</div>
+{{end}}{{end}}
+
+{{define "sd_edit"}}
+<div class="fixed inset-0 z-40 flex justify-end bg-slate-900/40" onmousedown="if (event.target === this) closePanel()">
+  <form class="flex h-full w-full max-w-2xl flex-col bg-white shadow-xl" hx-post="/targets/save" hx-target="body">
+    <input type="hidden" name="file" value="{{.File}}">
+    <div class="flex items-center border-b border-slate-200 px-5 py-3"><h2 class="font-mono font-semibold">{{.File}}</h2>{{template "panel_close"}}</div>
+    <div class="flex-1 space-y-3 overflow-y-auto p-5">
+      {{template "form_error" .Error}}
+      <div id="sd-rows" class="space-y-3">{{range .Groups}}{{template "row_static" .}}{{end}}</div>
+      <button type="button" class="btn-ghost text-xs" hx-get="/jobs/row?kind=static" hx-target="#sd-rows" hx-swap="beforeend">+ Target-Gruppe</button>
+    </div>
+    <div class="flex gap-2 border-t border-slate-200 px-5 py-3">
+      <button type="button" class="btn ml-auto" onclick="closePanel()">Abbrechen</button>
+      <button type="submit" class="btn-primary">Übernehmen</button>
+    </div>
+  </form>
+</div>
+{{end}}

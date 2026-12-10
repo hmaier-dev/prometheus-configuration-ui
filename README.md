@@ -52,7 +52,7 @@ bbf06d6  Author: erika <erika@example.com>   Committer: Prometheus Config UI
 * **Kommentare und Formatierung bleiben erhalten:** Änderungen werden knotenweise in das bestehende YAML
   eingearbeitet (inkl. Kommentaren, Reihenfolge und Leerzeilen). Der Git-Diff zeigt nur, was sich wirklich geändert hat.
 * Das Token liegt nie in `.git/config` und taucht nicht in der Prozessliste auf (Übergabe per `GIT_CONFIG_*`-Umgebung).
-* Session-Cookies sind HMAC-signiert, `HttpOnly`, `SameSite=Lax`. Schreibende API-Aufrufe brauchen zusätzlich einen eigenen Header (CSRF-Schutz).
+* Session-Cookies sind HMAC-signiert, `HttpOnly`, `SameSite=Lax`. Schreibende Anfragen werden nur mit dem `HX-Request`-Header von htmx angenommen (CSRF-Schutz).
 
 ## Schnellstart mit Gitea
 
@@ -70,7 +70,7 @@ bbf06d6  Author: erika <erika@example.com>   Committer: Prometheus Config UI
 * Client-ID / Secret → `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`, `OIDC_ISSUER=https://gitea.example.com/`
   (mit abschließendem `/`, genau wie `ROOT_URL` von Gitea).
 * Gitea liefert im Scope `groups` die Orgs/Teams mit (`monitoring`, `monitoring:owners`).
-  Damit kann `ADMIN_GROUPS` steuern, wer die Git-Anbindung ändern darf.
+  Damit kann `ADMIN_GROUPS` steuern, wer die Git-Anbindung ändern darf (siehe unten).
 
 Jeder andere OIDC-Provider (Keycloak, Authentik, Entra ID, …) funktioniert genauso.
 Wer schon einen **oauth2-proxy** davor hat: `AUTH_MODE=proxy`, dann werden die Header
@@ -87,6 +87,19 @@ cp .env.example .env
 ```bash
 docker compose up -d --build
 ```
+
+### Wer darf die Git-Anbindung ändern?
+
+Bearbeiten und Committen darf jeder angemeldete Benutzer. Die Seite **Git-Anbindung**
+(Repo-URL, Token, Commit-Modus) dürfen nur Admins ändern:
+
+* Sind `ADMIN_USERS` **und** `ADMIN_GROUPS` leer (Default), ist jeder Admin.
+* Sonst ist Admin, wessen Benutzername/E-Mail in `ADMIN_USERS` steht oder wer eine Gruppe aus `ADMIN_GROUPS` hat.
+* Ist man kein Admin, zeigt die Seite an, was konfiguriert ist und welche Benutzerdaten und Gruppen
+  vom Login angekommen sind. Das Container-Log enthält bei jedem Login dieselbe Information.
+* Mit `AUTH_MODE=none` ist man immer Admin.
+
+![Kein Admin](docs/settings-noadmin.png)
 
 Die UI läuft auf Port 8080 (dahinter am besten ein Reverse Proxy mit TLS, `BASE_URL` entsprechend setzen).
 Fehlt etwas an der Git-Anbindung, landet man direkt auf der Seite **Git-Anbindung** und kann sie dort einrichten.
@@ -148,19 +161,25 @@ make test
 make run-dev REPO=file:///pfad/zu/einem/bare-repo.git PROM_CONFIG_PATH=prometheus/prometheus.yml
 ```
 
-* Backend: Go (stdlib `net/http`, `yaml.v3`, `go-oidc`), Git über die `git`-CLI.
-* Frontend: Alpine.js + Tailwind, ohne Build-Kette zur Laufzeit. CSS liegt fertig gebaut in `web/app.css`,
-  `make css` nur nach Änderungen an Klassen. Alles ist per `go:embed` im Binary, es wird kein CDN benötigt.
+* Backend: Go (stdlib `net/http` + `html/template`, `yaml.v3`, `go-oidc`), Git über die `git`-CLI.
+* Frontend: serverseitig gerenderte Seiten mit [htmx](https://htmx.org) und Tailwind. Es gibt kein eigenes
+  JavaScript-Framework im Browser: Links und Formulare laden per htmx neu, Editoren öffnen sich als Fragment
+  im Seitenpanel, „+ Zeile“ holt eine neue Formularzeile vom Server. Formulare werden in Go ausgewertet (`forms.go`).
+* CSS liegt fertig gebaut in `web/static/app.css`, `make css` nur nach Änderungen an Klassen.
+  Alles ist per `go:embed` im Binary, es wird kein CDN benötigt.
 
 | Datei | Inhalt |
 |---|---|
-| `main.go` | Server, Routing, periodischer Git-Sync |
-| `auth.go` | OIDC-Login (PKCE), Proxy-Header-Modus, signierte Sessions |
+| `main.go` | Server, periodischer Git-Sync |
+| `auth.go` | OIDC-Login (PKCE), Proxy-Header-Modus, signierte Sessions, Admin-Prüfung |
 | `git.go` | Clone/Sync, Commit mit Author/Committer, Push, Gitea-PR-API |
-| `drafts.go` | Persönliche Entwürfe pro Benutzer (persistiert in `/data/drafts`) |
-| `yamlutil.go` | Kommentar-erhaltendes Mergen von JSON in bestehendes YAML |
-| `handlers.go` | REST-API, Auflösung von rule_files/file_sd, promtool-Validierung |
-| `web/` | UI (index.html, app.js, app.css, vendor/) |
+| `drafts.go` | Persönliche Entwürfe + Änderungsprotokoll pro Benutzer (in `/data/drafts`) |
+| `core.go` | Auflösung von rule_files/file_sd, Entwürfe bearbeiten, promtool-Validierung, Commit |
+| `forms.go` | HTML-Formulare ↔ YAML (Jobs, Regeln, Targets, Global) |
+| `ui.go` | Routen, Seiten und htmx-Fragmente |
+| `yamlutil.go` | Kommentar-erhaltendes Mergen in bestehendes YAML, YAML-Helfer, Diff |
+| `web/templates/` | HTML-Templates (Layout, eine Datei pro Bereich) |
+| `web/static/` | `app.css`, `vendor/htmx.min.js` |
 
 ## Grenzen des POC / nächste Schritte
 

@@ -1,0 +1,26 @@
+{{define "files"}}{{with .Data}}
+<h1 class="mb-1 text-xl font-semibold">YAML-Dateien</h1>
+<p class="mb-4 text-sm text-slate-500">Experten-Modus: Dateien direkt als Text bearbeiten. Änderungen landen ebenfalls erst in deinen Entwürfen.</p>
+<div class="flex flex-col gap-4 lg:flex-row">
+  <div class="card w-full shrink-0 p-2 lg:w-72">
+    {{range .Files}}
+    <a href="/files?file={{q .}}" class="nav-item font-mono text-xs {{if eq . $.Data.Open}}nav-active{{end}}"><span class="truncate">{{.}}</span>{{if $.IsDraft .}}<span class="ml-auto text-amber-600">●</span>{{end}}</a>
+    {{end}}
+    <form action="/files" method="get" class="mt-2 flex gap-1 border-t border-slate-100 pt-2">
+      <input class="input text-xs" name="file" placeholder="pfad/datei.yml"><button class="btn text-xs">Öffnen</button>
+    </form>
+  </div>
+  {{if .Open}}
+  <form class="card min-w-0 flex-1 p-4" hx-post="/files/save" hx-target="body">
+    <input type="hidden" name="file" value="{{.Open}}">
+    <div class="mb-2 flex items-center gap-2">
+      <span class="font-mono text-sm font-semibold">{{.Open}}</span>
+      {{if not .Exists}}<span class="badge bg-sky-100 text-sky-700">neu</span>{{end}}
+      {{if .ParseError}}<span class="badge bg-red-100 text-red-700" title="{{.ParseError}}">YAML-Fehler</span>{{end}}
+      <button type="submit" class="btn-primary ml-auto">Speichern</button>
+    </div>
+    <textarea class="input code h-[65vh]" name="content" spellcheck="false">{{.Content}}</textarea>
+  </form>
+  {{else}}<p class="card flex-1 p-8 text-center text-slate-400">Datei links auswählen.</p>{{end}}
+</div>
+{{end}}{{end}}

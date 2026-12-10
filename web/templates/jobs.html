@@ -1,0 +1,191 @@
+{{define "jobs"}}{{with .Data}}
+<div class="mb-4 flex flex-wrap items-center gap-3">
+  <h1 class="text-xl font-semibold">Scrape-Jobs</h1>
+  <span class="text-sm text-slate-500">{{.Total}} Jobs in {{.ConfigPath}}</span>
+  {{if $.IsDraft .ConfigPath}}<span class="badge bg-amber-100 text-amber-800">nicht committete Änderungen</span>{{end}}
+  <div class="ml-auto flex gap-2">
+    <input class="input w-56" type="search" name="q" value="{{.Query}}" placeholder="Suchen…"
+           hx-get="/jobs" hx-trigger="input changed delay:300ms, search" hx-target="#joblist" hx-select="#joblist" hx-swap="outerHTML" hx-push-url="true">
+    <button class="btn-primary" hx-get="/jobs/edit?i=-1" hx-target="#panel">+ Neuer Job</button>
+  </div>
+</div>
+{{if .ParseError}}<div class="card mb-4 border-red-300 bg-red-50 p-4 text-sm text-red-800">{{.ParseError}}</div>{{end}}
+{{if not .Exists}}<div class="card mb-4 border-amber-300 bg-amber-50 p-4 text-sm text-amber-800"><b>{{.ConfigPath}}</b> existiert noch nicht im Repository – sie wird beim ersten Speichern angelegt. (Pfad unter „Git-Anbindung“ prüfen.)</div>{{end}}
+<div id="joblist" class="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+  {{range .Jobs}}
+  <div class="card flex flex-col p-4 transition hover:shadow-md">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0">
+        <button class="truncate text-left font-semibold hover:text-prom" hx-get="/jobs/edit?i={{.Index}}" hx-target="#panel">{{.Name}}</button>
+        <div class="mt-0.5 text-xs text-slate-500">{{.Scheme}}://…{{.Path}} · alle {{.Interval}}</div>
+      </div>
+      <div class="ml-auto flex shrink-0 gap-1">
+        <button class="icon-btn" title="Bearbeiten" hx-get="/jobs/edit?i={{.Index}}" hx-target="#panel">✎</button>
+        <button class="icon-btn" title="Duplizieren" hx-get="/jobs/edit?i={{.Index}}&dup=1" hx-target="#panel">⧉</button>
+        <button class="icon-btn hover:text-red-600" title="Löschen" hx-post="/jobs/delete?i={{.Index}}" hx-target="body" hx-confirm="Job „{{.Name}}“ wirklich löschen?">🗑</button>
+      </div>
+    </div>
+    <div class="mt-3 flex flex-wrap gap-1.5 text-xs">
+      {{if .StaticCount}}<span class="badge bg-emerald-50 text-emerald-700">{{.StaticCount}} statische Targets</span>{{end}}
+      {{range .SD}}<span class="badge bg-violet-50 text-violet-700">{{.}} SD</span>{{end}}
+      {{if .Auth}}<span class="badge bg-slate-100">🔒 Auth</span>{{end}}
+      {{if .Relabel}}<span class="badge bg-slate-100">{{.Relabel}} Relabel-Regeln</span>{{end}}
+    </div>
+    <div class="mt-2 flex flex-wrap gap-1">
+      {{range .Targets}}<code class="rounded bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-600">{{.}}</code>{{end}}
+      {{if gt .StaticCount 6}}<span class="text-[11px] text-slate-400">und weitere</span>{{end}}
+    </div>
+  </div>
+  {{else}}
+  <p class="py-10 text-center text-slate-400 lg:col-span-2">Keine Jobs gefunden.</p>
+  {{end}}
+</div>
+{{end}}{{end}}
+
+{{define "job_edit"}}
+<div class="fixed inset-0 z-40 flex justify-end bg-slate-900/40" onmousedown="if (event.target === this) closePanel()">
+  <form class="flex h-full w-full max-w-3xl flex-col bg-white shadow-xl" hx-post="/jobs/save" hx-target="body">
+    <input type="hidden" name="index" value="{{.Index}}">
+    <div class="flex items-center gap-3 border-b border-slate-200 px-5 py-3">
+      <h2 class="font-semibold">{{if lt .Index 0}}Neuer Scrape-Job{{else}}Job: {{.JobName}}{{end}}</h2>
+      {{template "panel_close"}}
+    </div>
+    <div class="flex-1 space-y-4 overflow-y-auto p-5">
+      {{template "form_error" .Error}}
+
+      <details open class="group space-y-4">
+        <summary class="section-title">Allgemein</summary>
+        <div class="space-y-4 pt-3">
+          <div><label class="label">job_name *</label><input class="input font-mono" name="job_name" value="{{.JobName}}" placeholder="node-exporter" required></div>
+          <div class="grid gap-4 sm:grid-cols-3">
+            <div><label class="label">scrape_interval</label><input class="input" name="scrape_interval" value="{{.ScrapeInterval}}" placeholder="{{or .GlobalInterval "1m"}} (global)"></div>
+            <div><label class="label">scrape_timeout</label><input class="input" name="scrape_timeout" value="{{.ScrapeTimeout}}" placeholder="{{or .GlobalTimeout "10s"}} (global)"></div>
+            <div><label class="label">sample_limit</label><input class="input" type="number" min="0" name="sample_limit" value="{{.SampleLimit}}" placeholder="0 = unbegrenzt"></div>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-3">
+            <div><label class="label">scheme</label>
+              <select class="input" name="scheme">
+                <option value="" {{if eq .Scheme ""}}selected{{end}}>http (Standard)</option>
+                <option value="http" {{if eq .Scheme "http"}}selected{{end}}>http</option>
+                <option value="https" {{if eq .Scheme "https"}}selected{{end}}>https</option>
+              </select></div>
+            <div class="sm:col-span-2"><label class="label">metrics_path</label><input class="input font-mono" name="metrics_path" value="{{.MetricsPath}}" placeholder="/metrics"></div>
+          </div>
+          <div class="flex flex-wrap gap-6 text-sm">
+            <label class="flex items-center gap-2"><input type="checkbox" name="honor_labels" {{if .HonorLabels}}checked{{end}}> honor_labels <span class="text-xs text-slate-400">(Labels des Targets gewinnen)</span></label>
+            <label class="flex items-center gap-2"><input type="checkbox" name="honor_timestamps" {{if .HonorTimestamps}}checked{{end}}> honor_timestamps</label>
+          </div>
+          <div><label class="label">URL-Parameter (params) <span class="font-normal text-slate-400">– eine Zeile pro Parameter: name=wert1,wert2</span></label>
+            <textarea class="input code" rows="2" name="params" placeholder="module=http_2xx">{{.Params}}</textarea></div>
+        </div>
+      </details>
+
+      <details open>
+        <summary class="section-title">Targets</summary>
+        <div class="space-y-3 pt-3">
+          <div class="flex items-center"><h3 class="text-sm font-semibold">Statische Targets</h3>
+            <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=static" hx-target="#static-rows" hx-swap="beforeend">+ Target-Gruppe</button></div>
+          <div id="static-rows" class="space-y-3">{{range .Static}}{{template "row_static" .}}{{end}}</div>
+          <div class="flex items-center pt-2"><h3 class="text-sm font-semibold">Datei-basierte Targets (file_sd_configs)</h3>
+            <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=filesd" hx-target="#filesd-rows" hx-swap="beforeend">+ Datei</button></div>
+          <div id="filesd-rows" class="space-y-3">{{range .FileSD}}{{template "row_filesd" .}}{{end}}</div>
+          <p class="text-xs text-slate-500">Andere Service-Discovery-Typen (Kubernetes, Consul, DNS, …) unter „Weitere Parameter“.</p>
+        </div>
+      </details>
+
+      <details {{if or .BasicUser .BasicPasswordFile .AuthzCredentials .AuthzCredentialsFile .TLSCAFile .TLSInsecure .TLSServerName}}open{{end}}>
+        <summary class="section-title">Authentifizierung & TLS</summary>
+        <div class="space-y-4 pt-3">
+          <h3 class="text-sm font-semibold">Basic Auth</h3>
+          <div class="grid gap-4 sm:grid-cols-3">
+            <div><label class="label">username</label><input class="input" name="basic_username" value="{{.BasicUser}}"></div>
+            <div><label class="label">password</label><input class="input" type="password" name="basic_password" value="{{.BasicPassword}}" autocomplete="new-password"></div>
+            <div><label class="label">password_file</label><input class="input font-mono" name="basic_password_file" value="{{.BasicPasswordFile}}" placeholder="/etc/prometheus/secrets/pw"></div>
+          </div>
+          <h3 class="text-sm font-semibold">oder Authorization-Header (Bearer-Token)</h3>
+          <div class="grid gap-4 sm:grid-cols-3">
+            <div><label class="label">type</label><input class="input" name="authz_type" value="{{.AuthzType}}" placeholder="Bearer"></div>
+            <div><label class="label">credentials</label><input class="input" type="password" name="authz_credentials" value="{{.AuthzCredentials}}" autocomplete="new-password"></div>
+            <div><label class="label">credentials_file</label><input class="input font-mono" name="authz_credentials_file" value="{{.AuthzCredentialsFile}}"></div>
+          </div>
+          <p class="rounded bg-amber-50 p-2 text-xs text-amber-800">⚠ Passwörter landen im Klartext im Git. Besser <code>*_file</code> verwenden und das Secret im Prometheus-Container mounten.</p>
+          <h3 class="text-sm font-semibold">TLS (tls_config)</h3>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div><label class="label">ca_file</label><input class="input font-mono" name="tls_ca_file" value="{{.TLSCAFile}}"></div>
+            <div><label class="label">server_name</label><input class="input" name="tls_server_name" value="{{.TLSServerName}}"></div>
+            <div><label class="label">cert_file</label><input class="input font-mono" name="tls_cert_file" value="{{.TLSCertFile}}"></div>
+            <div><label class="label">key_file</label><input class="input font-mono" name="tls_key_file" value="{{.TLSKeyFile}}"></div>
+          </div>
+          <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="tls_insecure" {{if .TLSInsecure}}checked{{end}}> insecure_skip_verify <span class="text-xs text-slate-400">(Zertifikat nicht prüfen)</span></label>
+        </div>
+      </details>
+
+      <details {{if or .Relabel .MetricRelabel}}open{{end}}>
+        <summary class="section-title">Relabeling</summary>
+        <div class="space-y-3 pt-3">
+          <div class="flex items-center"><h3 class="text-sm font-semibold">relabel_configs</h3><span class="ml-2 text-xs text-slate-400">vor dem Scrape – auf Target-Labels</span>
+            <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=relabel" hx-target="#relabel-rows" hx-swap="beforeend">+ Regel</button></div>
+          <div id="relabel-rows" class="space-y-2">{{range .Relabel}}{{template "row_relabel" (rrow "relabel" . $.Actions)}}{{end}}</div>
+          <div class="flex items-center pt-2"><h3 class="text-sm font-semibold">metric_relabel_configs</h3><span class="ml-2 text-xs text-slate-400">nach dem Scrape – auf Metriken</span>
+            <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=mrelabel" hx-target="#mrelabel-rows" hx-swap="beforeend">+ Regel</button></div>
+          <div id="mrelabel-rows" class="space-y-2">{{range .MetricRelabel}}{{template "row_relabel" (rrow "mrelabel" . $.Actions)}}{{end}}</div>
+        </div>
+      </details>
+
+      <details {{if .ExtraYAML}}open{{end}}>
+        <summary class="section-title">Weitere Parameter (YAML)</summary>
+        <div class="space-y-2 pt-3">
+          <p class="text-sm text-slate-600">Alles, was oben kein eigenes Feld hat, z.B. <code>kubernetes_sd_configs</code>, <code>oauth2</code>, <code>proxy_url</code>, Limits.</p>
+          <div class="flex flex-wrap gap-1.5"><span class="text-xs text-slate-500">Vorlage einfügen:</span>
+            {{range .Snippets}}<button type="button" class="badge cursor-pointer bg-slate-100 hover:bg-orange-100" hx-post="/jobs/snippet?name={{q .}}" hx-target="#extra_yaml" hx-swap="outerHTML">{{.}}</button>{{end}}</div>
+          {{template "extra_yaml" .ExtraYAML}}
+          <p class="text-xs text-slate-500">Referenz: <a class="underline" target="_blank" href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/#scrape_config">prometheus.io – scrape_config</a></p>
+        </div>
+      </details>
+    </div>
+    <div class="flex items-center gap-2 border-t border-slate-200 px-5 py-3">
+      <span class="text-xs text-slate-500">Wird als Entwurf gespeichert – committen unter „Änderungen“.</span>
+      <button type="button" class="btn ml-auto" onclick="closePanel()">Abbrechen</button>
+      <button type="submit" class="btn-primary">Übernehmen</button>
+    </div>
+  </form>
+</div>
+{{end}}
+
+{{define "extra_yaml"}}<textarea id="extra_yaml" class="input code" rows="{{rows . 8}}" spellcheck="false" name="extra_yaml" placeholder="kubernetes_sd_configs:&#10;  - role: pod">{{.}}</textarea>{{end}}
+
+{{define "row_static"}}
+<div data-row class="rounded-md border border-slate-200 p-3">
+  <input type="hidden" name="static_id" value="{{.ID}}">
+  <div class="mb-1 flex"><label class="label">Targets (host:port, eins pro Zeile)</label>
+    <button type="button" class="icon-btn ml-auto hover:text-red-600" title="Gruppe entfernen" onclick="this.closest('[data-row]').remove()">✕</button></div>
+  <textarea class="input code" rows="{{rows .Targets 3}}" name="static_targets_{{.ID}}" placeholder="server1:9100&#10;server2:9100">{{.Targets}}</textarea>
+  <label class="label mt-2">Labels für diese Targets <span class="font-normal text-slate-400">– eine Zeile pro Label: name=wert</span></label>
+  <textarea class="input code" rows="{{rows .Labels 2}}" name="static_labels_{{.ID}}" placeholder="env=prod">{{.Labels}}</textarea>
+</div>
+{{end}}
+
+{{define "row_filesd"}}
+<div data-row class="grid gap-2 rounded-md border border-slate-200 p-3 sm:grid-cols-[1fr_140px_auto]">
+  <input type="hidden" name="filesd_id" value="{{.ID}}">
+  <div><label class="label">Dateien (relativ zur prometheus.yml, Globs erlaubt)</label>
+    <textarea class="input code" rows="2" name="filesd_files_{{.ID}}" placeholder="targets/web.yml">{{.Files}}</textarea></div>
+  <div><label class="label">refresh_interval</label><input class="input" name="filesd_refresh_{{.ID}}" value="{{.Refresh}}" placeholder="5m"></div>
+  <button type="button" class="icon-btn self-start hover:text-red-600" onclick="this.closest('[data-row]').remove()">✕</button>
+</div>
+{{end}}
+
+{{define "row_relabel"}}{{$p := .Prefix}}{{$id := .R.ID}}{{$act := .R.Action}}
+<div data-row class="grid gap-2 rounded-md border border-slate-200 p-3 sm:grid-cols-6">
+  <input type="hidden" name="{{$p}}_id" value="{{$id}}">
+  <div class="sm:col-span-2"><label class="label">action</label>
+    <select class="input" name="{{$p}}_action_{{$id}}">{{range .Actions}}<option {{if or (eq . $act) (and (eq $act "") (eq . "replace"))}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+  <div class="sm:col-span-3"><label class="label">source_labels (Komma-getrennt)</label><input class="input font-mono" name="{{$p}}_source_labels_{{$id}}" value="{{.R.SourceLabels}}" placeholder="__address__"></div>
+  <div class="flex justify-end"><button type="button" class="icon-btn hover:text-red-600" onclick="this.closest('[data-row]').remove()">✕</button></div>
+  <div class="sm:col-span-2"><label class="label">regex</label><input class="input font-mono" name="{{$p}}_regex_{{$id}}" value="{{.R.Regex}}" placeholder="(.*)"></div>
+  <div class="sm:col-span-2"><label class="label">target_label</label><input class="input font-mono" name="{{$p}}_target_label_{{$id}}" value="{{.R.TargetLabel}}"></div>
+  <div class="sm:col-span-2"><label class="label">replacement</label><input class="input font-mono" name="{{$p}}_replacement_{{$id}}" value="{{.R.Replacement}}" placeholder="$1"></div>
+  <div><label class="label">separator</label><input class="input font-mono" name="{{$p}}_separator_{{$id}}" value="{{.R.Separator}}" placeholder=";"></div>
+  <div><label class="label">modulus</label><input class="input" type="number" name="{{$p}}_modulus_{{$id}}" value="{{.R.Modulus}}" placeholder="nur hashmod"></div>
+</div>
+{{end}}

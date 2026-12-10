@@ -96,3 +96,11 @@ func TestRestoreBlankLines(t *testing.T) {
 		t.Errorf("blank lines not restored:\n%s", out)
 	}
 }
+
+func TestBlankLineStaysAfterAppendedItems(t *testing.T) {
+	src := "global:\n  external_labels:\n    cluster: a\n\nrule_files: []\n"
+	out := string(restoreBlankLines([]byte(src), []byte(apply(t, src, "global", `{"external_labels":{"cluster":"a","region":"eu"}}`))))
+	if !strings.Contains(out, "cluster: a\n    region: eu\n\nrule_files") {
+		t.Errorf("blank line misplaced:\n%s", out)
+	}
+}

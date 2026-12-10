@@ -16,48 +16,56 @@ type DraftFile struct {
 	Updated  time.Time `json:"updated"`
 }
 
+type userDraft struct {
+	Files map[string]*DraftFile `json:"files"`
+	Log   []string              `json:"log"` // human readable actions, used for the commit message
+}
+
 // DraftStore keeps every user's uncommitted changes, persisted per user on disk.
 type DraftStore struct {
 	mu  sync.Mutex
 	dir string
-	m   map[string]map[string]*DraftFile
+	m   map[string]*userDraft
 }
 
 func NewDraftStore(dir string) *DraftStore {
 	_ = os.MkdirAll(dir, 0o700)
-	return &DraftStore{dir: dir, m: map[string]map[string]*DraftFile{}}
+	return &DraftStore{dir: dir, m: map[string]*userDraft{}}
 }
 
 func (d *DraftStore) file(uid string) string {
 	return filepath.Join(d.dir, hashContent([]byte(uid))[:24]+".json")
 }
 
-func (d *DraftStore) load(uid string) map[string]*DraftFile {
-	if m, ok := d.m[uid]; ok {
-		return m
+func (d *DraftStore) load(uid string) *userDraft {
+	if u, ok := d.m[uid]; ok {
+		return u
 	}
-	m := map[string]*DraftFile{}
+	u := &userDraft{}
 	if b, err := os.ReadFile(d.file(uid)); err == nil {
-		_ = json.Unmarshal(b, &m)
+		_ = json.Unmarshal(b, u)
 	}
-	d.m[uid] = m
-	return m
+	if u.Files == nil {
+		u.Files = map[string]*DraftFile{}
+	}
+	d.m[uid] = u
+	return u
 }
 
 func (d *DraftStore) persist(uid string) {
-	m := d.m[uid]
-	if len(m) == 0 {
+	u := d.m[uid]
+	if len(u.Files) == 0 && len(u.Log) == 0 {
 		_ = os.Remove(d.file(uid))
 		return
 	}
-	b, _ := json.MarshalIndent(m, "", " ")
+	b, _ := json.MarshalIndent(u, "", " ")
 	_ = os.WriteFile(d.file(uid), b, 0o600)
 }
 
 func (d *DraftStore) Get(uid, p string) (*DraftFile, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	f, ok := d.load(uid)[p]
+	f, ok := d.load(uid).Files[p]
 	if !ok {
 		return nil, false
 	}
@@ -69,7 +77,7 @@ func (d *DraftStore) All(uid string) map[string]DraftFile {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := map[string]DraftFile{}
-	for k, v := range d.load(uid) {
+	for k, v := range d.load(uid).Files {
 		out[k] = *v
 	}
 	return out
@@ -79,7 +87,7 @@ func (d *DraftStore) Paths(uid string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := []string{}
-	for k := range d.load(uid) {
+	for k := range d.load(uid).Files {
 		out = append(out, k)
 	}
 	sort.Strings(out)
@@ -91,35 +99,59 @@ func (d *DraftStore) Paths(uid string) []string {
 func (d *DraftStore) Set(uid, p, content string, repoContent []byte, repoExists bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	m := d.load(uid)
+	u := d.load(uid)
 	if repoExists && string(repoContent) == content {
-		delete(m, p)
+		delete(u.Files, p)
+		if len(u.Files) == 0 {
+			u.Log = nil
+		}
 		d.persist(uid)
 		return
 	}
-	f, ok := m[p]
+	f, ok := u.Files[p]
 	if !ok {
 		f = &DraftFile{}
 		if repoExists {
 			f.BaseHash = hashContent(repoContent)
 		}
-		m[p] = f
+		u.Files[p] = f
 	}
 	f.Content = content
 	f.Updated = time.Now()
 	d.persist(uid)
 }
 
+func (d *DraftStore) AddLog(uid, msg string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	u := d.load(uid)
+	for _, l := range u.Log {
+		if l == msg {
+			return
+		}
+	}
+	u.Log = append(u.Log, msg)
+	d.persist(uid)
+}
+
+func (d *DraftStore) Log(uid string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.load(uid).Log...)
+}
+
+// Discard drops the draft of one file, or everything when p is empty.
 func (d *DraftStore) Discard(uid, p string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	m := d.load(uid)
+	u := d.load(uid)
 	if p == "" {
-		for k := range m {
-			delete(m, k)
-		}
+		u.Files = map[string]*DraftFile{}
 	} else {
-		delete(m, p)
+		delete(u.Files, p)
+	}
+	if len(u.Files) == 0 {
+		u.Log = nil
 	}
 	d.persist(uid)
 }
