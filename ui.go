@@ -892,10 +892,14 @@ func (s *Server) fileSave(w http.ResponseWriter, r *http.Request) {
 // ==================================================================== changes
 
 type ChangesData struct {
-	Entries    []DraftEntry
-	Message    string
-	Validation *ValidationResult
-	Result     *CommitResult
+	Entries []DraftEntry
+	Message string
+	// without login the author is entered in the commit form
+	AskAuthor               bool
+	AuthorName, AuthorEmail string
+	Prefix, Signature       string // preview of what is added to the message
+	Validation              *ValidationResult
+	Result                  *CommitResult
 }
 
 func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request) {
@@ -910,6 +914,16 @@ func (s *Server) renderChanges(w http.ResponseWriter, r *http.Request, d *Change
 	if d.Message == "" {
 		d.Message = s.defaultCommitMessage(u.Sub)
 	}
+	d.AskAuthor = s.cfg.AuthMode == "none"
+	name, email := u.Name, u.Email
+	if d.AskAuthor {
+		if d.AuthorName == "" && d.AuthorEmail == "" {
+			d.AuthorName, d.AuthorEmail = cookieAuthor(r)
+		}
+		name, email = cmpOr(d.AuthorName, "<dein Name>"), d.AuthorEmail
+	}
+	d.Prefix = s.cfg.CommitPrefix
+	d.Signature = commitSignature(name, email, s.commitVia())
 	p.Data = d
 	s.render(w, p)
 }
@@ -922,11 +936,50 @@ func (s *Server) changesValidate(w http.ResponseWriter, r *http.Request) {
 	s.fragment(w, "validation", res)
 }
 
+const authorCookie = "promgui_author"
+
+// formAuthor returns the user with the name/email from the commit form when
+// there is no login; both are remembered in a cookie for the next commit.
+func (s *Server) formAuthor(w http.ResponseWriter, r *http.Request, u *User) (*User, error) {
+	if s.cfg.AuthMode != "none" {
+		return u, nil
+	}
+	name := strings.TrimSpace(r.FormValue("author_name"))
+	email := strings.TrimSpace(r.FormValue("author_email"))
+	if name == "" {
+		return u, errors.New("Bitte deinen Namen angeben – er steht als Autor und Signatur im Commit")
+	}
+	if email != "" && !strings.Contains(email, "@") {
+		return u, errors.New("Die E-Mail-Adresse ist ungültig")
+	}
+	http.SetCookie(w, &http.Cookie{Name: authorCookie, Value: url.QueryEscape(name + "\n" + email), Path: "/",
+		MaxAge: 365 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	c := *u
+	c.Name, c.Email = name, email
+	return &c, nil
+}
+
+func cookieAuthor(r *http.Request) (name, email string) {
+	if c, err := r.Cookie(authorCookie); err == nil {
+		if v, err := url.QueryUnescape(c.Value); err == nil {
+			name, email, _ = strings.Cut(v, "\n")
+		}
+	}
+	return name, email
+}
+
 func (s *Server) changesCommit(w http.ResponseWriter, r *http.Request) {
-	u := userFrom(r)
 	msg := strings.ReplaceAll(r.FormValue("message"), "\r\n", "\n")
-	res, val, err := s.commitDrafts(r.Context(), u, msg)
-	d := &ChangesData{Validation: val}
+	u, err := s.formAuthor(w, r, userFrom(r))
+	var res *CommitResult
+	var val *ValidationResult
+	if err == nil {
+		res, val, err = s.commitDrafts(r.Context(), u, msg)
+	}
+	d := &ChangesData{Validation: val, AuthorName: u.Name, AuthorEmail: u.Email}
+	if s.cfg.AuthMode == "none" {
+		d.AuthorName, d.AuthorEmail = strings.TrimSpace(r.FormValue("author_name")), strings.TrimSpace(r.FormValue("author_email"))
+	}
 	if err != nil {
 		d.Message = msg
 		s.renderChanges(w, r, d, "", err.Error())
