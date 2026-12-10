@@ -31,11 +31,22 @@
   <div class="space-y-4">
     <form class="card space-y-3 p-4 xl:sticky xl:top-20" hx-post="/changes/commit" hx-target="body">
       <h2 class="font-semibold">Committen</h2>
+      {{if .AskAuthor}}
+      <div class="grid gap-2 sm:grid-cols-2">
+        <div><label class="label">Dein Name *</label><input class="input" name="author_name" value="{{.AuthorName}}" placeholder="Erika Mustermann" required autocomplete="name"></div>
+        <div><label class="label">E-Mail</label><input class="input" type="email" name="author_email" value="{{.AuthorEmail}}" placeholder="optional" autocomplete="email"></div>
+      </div>
+      {{end}}
       <div class="rounded bg-slate-50 p-2 text-xs text-slate-600">
-        <div>Autor: <b>{{$.User.Name}}</b> &lt;{{or $.User.Email "–"}}&gt;</div>
+        {{if not .AskAuthor}}<div>Autor: <b>{{$.User.Name}}</b> &lt;{{or $.User.Email "–"}}&gt;</div>{{end}}
         <div>Ziel: <b>{{if eq $.Settings.CommitMode "pr"}}Pull Request gegen {{$.Settings.Branch}}{{else}}direkt auf {{$.Settings.Branch}}{{end}}</b></div>
       </div>
-      <div><label class="label">Commit-Nachricht</label><textarea class="input" rows="{{rows .Message 5}}" name="message" required>{{.Message}}</textarea></div>
+      <div><label class="label">Commit-Nachricht</label>
+        {{if .Prefix}}<div class="mb-1 text-[11px] text-slate-500">Die erste Zeile beginnt automatisch mit <code>{{.Prefix}}</code>.</div>{{end}}
+        <textarea class="input" rows="{{rows .Message 5}}" name="message" required>{{.Message}}</textarea>
+        <div class="mt-1 text-[11px] text-slate-500">Wird automatisch als Signatur angehängt:</div>
+        <pre class="mt-0.5 whitespace-pre-wrap rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-600">{{.Signature}}</pre>
+      </div>
       <div class="flex gap-2">
         <button type="button" class="btn flex-1" hx-post="/changes/validate" hx-target="#validation">Prüfen</button>
         <button type="submit" class="btn-primary flex-1">{{if eq $.Settings.CommitMode "pr"}}Pull Request erstellen{{else}}Commit & Push{{end}}</button>

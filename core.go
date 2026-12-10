@@ -410,6 +410,15 @@ func (s *Server) draftEntries(uid string) []DraftEntry {
 	return out
 }
 
+// commitVia is the value of the Changed-Via trailer: the UI and where it runs.
+func (s *Server) commitVia() string {
+	via := "Prometheus Config UI"
+	if u := strings.TrimSuffix(s.cfg.BaseURL, "/"); u != "" && !strings.Contains(u, "localhost") {
+		via += " (" + u + ")"
+	}
+	return via
+}
+
 func (s *Server) defaultCommitMessage(uid string) string {
 	log := s.drafts.Log(uid)
 	switch len(log) {
@@ -441,6 +450,7 @@ func (s *Server) commitDrafts(ctx context.Context, u *User, message string) (*Co
 		return nil, val, errors.New("Validierung fehlgeschlagen – es wurde nichts committet")
 	}
 	req := CommitRequest{AuthorName: u.Name, AuthorEmail: u.Email, Message: message,
+		Prefix: s.cfg.CommitPrefix, Via: s.commitVia(),
 		Files: map[string][]byte{}, BaseHashes: map[string]string{}}
 	for p, d := range drafts {
 		req.Files[p] = []byte(d.Content)

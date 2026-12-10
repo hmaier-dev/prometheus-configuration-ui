@@ -23,16 +23,28 @@ Targets (file_sd) und globale Einstellungen**. Datenbasis ist immer das Git-Repo
 
 ### Wer steht im Commit?
 
-* **Author** = mit Login (`AUTH_MODE=oidc`) der angemeldete Benutzer (Name + E-Mail aus dem ID-Token).
-  Gitea ordnet den Commit über die E-Mail dem Benutzerkonto zu (Avatar, Profil-Link).
-  Ohne Login (Standard) steht hier immer `DEV_USER_NAME` / `DEV_USER_EMAIL`.
-* **Committer** = der Service-Account (`GIT_BOT_NAME` / `GIT_BOT_EMAIL`), dessen Token pusht.
-* Im Commit steht zusätzlich der Trailer `Changed-Via: Prometheus Config UI`.
+Jeder Commit aus der UI ist als solcher erkennbar und nennt, wer die Änderung gemacht hat:
 
 ```
-bbf06d6  Author: erika <erika@example.com>   Committer: Prometheus Config UI
-         Webserver web-03 ins Monitoring aufgenommen
+[Config UI] Job geändert: node
+
+- Job geändert: node
+- Target-Datei angelegt: targets/node-extra.yml
+
+Changed-By: Erika Muster <erika@example.com>
+Changed-Via: Prometheus Config UI (https://promgui.example.com)
 ```
+
+* **Präfix** `[Config UI]` vor der ersten Zeile, damit es auch in der Commit-Liste von Gitea und in
+  `git log --oneline` sichtbar ist (`COMMIT_PREFIX`, `-` schaltet es ab).
+* **Signatur** am Ende: `Changed-By` (Name + E-Mail) und `Changed-Via` (die UI und ihre `BASE_URL`).
+  Beides hängt der Server an, es lässt sich im Commit-Formular nicht entfernen.
+* **Author** = dieselbe Person. Gitea ordnet den Commit über die E-Mail dem Benutzerkonto zu.
+  * Mit Login (`AUTH_MODE=oidc`/`proxy`): der angemeldete Benutzer.
+  * Ohne Login (Standard): Name und E-Mail werden im Commit-Formular abgefragt (Name ist Pflicht)
+    und im Browser für den nächsten Commit gemerkt. Das ist eine Angabe, keine geprüfte Identität.
+* **Committer** = der Service-Account (`GIT_BOT_NAME` / `GIT_BOT_EMAIL`), dessen Token pusht.
+  Ein Commit von der Kommandozeile hat dagegen weder Präfix noch Signatur, und Author und Committer sind meist gleich.
 
 ### Ablauf für die Nutzer
 
@@ -67,8 +79,8 @@ bbf06d6  Author: erika <erika@example.com>   Committer: Prometheus Config UI
 ### 2. Optional: Login per OIDC
 
 Standardmäßig ist der Login **aus** (`AUTH_MODE=none`). Dann kann jeder, der die UI erreicht,
-committen, und alle Commits laufen unter `DEV_USER_NAME` / `DEV_USER_EMAIL`. Das passt für ein
-internes Netz. Soll im Commit stehen, **wer** etwas geändert hat, den Login einschalten:
+committen. Den Namen für Commit und Signatur gibt man beim Committen selbst an. Das passt für ein
+internes Netz. Soll der Name aus einem echten Login kommen, den Login einschalten:
 `AUTH_MODE=oidc` plus OAuth2-Anwendung (Gitea ist OIDC-Provider):
 
 
@@ -175,7 +187,8 @@ Dateien eindeutig sein. Das prüft die UI beim Speichern und noch einmal vor dem
 |---|---|---|
 | `BASE_URL` | `http://localhost:8080` | Öffentliche URL (OIDC-Redirect, Secure-Cookies bei https) |
 | `AUTH_MODE` | `none` | `none` (kein Login), `oidc` oder `proxy` |
-| `DEV_USER_NAME`, `DEV_USER_EMAIL` | `Prometheus Config UI` | Commit-Autor bei `AUTH_MODE=none` |
+| `DEV_USER_NAME`, `DEV_USER_EMAIL` | `Prometheus Config UI` | Anzeigename in der UI bei `AUTH_MODE=none` |
+| `COMMIT_PREFIX` | `[Config UI]` | Präfix der Commit-Betreffzeile, `-` = keins |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | OIDC-Provider |
 | `OIDC_SCOPES` | `openid,profile,email,groups` | |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mit Gruppen |

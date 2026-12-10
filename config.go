@@ -15,6 +15,7 @@ type AppConfig struct {
 	DataDir          string
 	BaseURL          string
 	AuthMode         string // oidc | proxy | none
+	CommitPrefix     string // in front of every commit subject; "-" = none
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
@@ -59,6 +60,7 @@ func loadAppConfig() AppConfig {
 		DataDir:          env("DATA_DIR", "/data"),
 		BaseURL:          strings.TrimSuffix(env("BASE_URL", "http://localhost:8080"), "/"),
 		AuthMode:         strings.ToLower(env("AUTH_MODE", "none")),
+		CommitPrefix:     strings.TrimPrefix(env("COMMIT_PREFIX", "[Config UI]"), "-"),
 		OIDCIssuer:       env("OIDC_ISSUER", ""),
 		OIDCClientID:     env("OIDC_CLIENT_ID", ""),
 		OIDCClientSecret: env("OIDC_CLIENT_SECRET", ""),

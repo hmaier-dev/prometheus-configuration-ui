@@ -17,7 +17,7 @@ services:
 
       # --- Anmeldung -------------------------------------------------------
       # none  = kein Login (Standard). Jeder, der die UI erreicht, kann
-      #         committen; Autor aller Commits ist DEV_USER_NAME/DEV_USER_EMAIL.
+      #         committen; Name/E-Mail für den Commit werden beim Committen abgefragt.
       # oidc  = Login über OIDC (z.B. Gitea, Keycloak, Authentik, Entra ID),
       #         jeder Commit trägt dann den angemeldeten Benutzer als Autor
       # proxy = Benutzer kommt per Header von einem vorgeschalteten oauth2-proxy
@@ -60,6 +60,8 @@ services:
       PROM_MOUNT_PATH: /etc/prometheus
       # direct = direkt auf den Branch pushen, pr = Branch + Pull Request in Gitea
       COMMIT_MODE: direct
+      # Steht vor der ersten Zeile jedes Commits ("-" = kein Präfix)
+      # COMMIT_PREFIX: "[Config UI]"
       # Nur nötig, wenn Gitea nicht unter der Basis der Repo-URL läuft
       # GITEA_URL: https://gitea.example.com
       GIT_BOT_NAME: Prometheus Config UI

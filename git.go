@@ -286,6 +286,8 @@ type CommitRequest struct {
 	AuthorName  string
 	AuthorEmail string
 	Message     string
+	Prefix      string            // put in front of the subject, e.g. "[Config UI]"
+	Via         string            // value of the Changed-Via trailer
 	Files       map[string][]byte // repo path -> new content
 	BaseHashes  map[string]string // repo path -> sha256 of content the draft was based on ("" = new file)
 }
@@ -352,7 +354,7 @@ func (r *Repo) Commit(ctx context.Context, req CommitRequest) (*CommitResult, er
 	if email == "" {
 		email = slugRe.ReplaceAllString(strings.ToLower(req.AuthorName), ".") + "@users.noreply.localhost"
 	}
-	msg := strings.TrimSpace(req.Message) + "\n\nChanged-Via: Prometheus Config UI"
+	msg := buildCommitMessage(req.Message, req.Prefix, req.AuthorName, req.AuthorEmail, req.Via)
 	if _, err := r.gitCmd(ctx, s, r.dir,
 		"-c", "user.name="+s.BotName, "-c", "user.email="+s.BotEmail,
 		"commit", "--author", fmt.Sprintf("%s <%s>", req.AuthorName, email), "-m", msg); err != nil {
@@ -379,7 +381,7 @@ func (r *Repo) Commit(ctx context.Context, req CommitRequest) (*CommitResult, er
 			return nil, err
 		}
 		reset()
-		title := strings.SplitN(strings.TrimSpace(req.Message), "\n", 2)[0]
+		title := strings.SplitN(msg, "\n", 2)[0]
 		body := fmt.Sprintf("%s\n\n---\nErstellt von **%s** über die Prometheus Config UI.", strings.TrimSpace(req.Message), req.AuthorName)
 		prURL, err := createGiteaPR(ctx, s, base, owner, repo, res.Branch, s.Branch, title, body)
 		if err != nil {
@@ -444,4 +446,23 @@ func createGiteaPR(ctx context.Context, s Settings, base, owner, repo, head, tar
 	}
 	_ = json.Unmarshal(b, &pr)
 	return pr.HTMLURL, nil
+}
+
+// buildCommitMessage adds the prefix to the subject and appends a signature
+// that names who made the change and that it was made with the UI. Both are
+// added here, so they cannot be removed in the commit form.
+func buildCommitMessage(message, prefix, name, email, via string) string {
+	message = strings.TrimSpace(message)
+	if prefix = strings.TrimSpace(prefix); prefix != "" && !strings.HasPrefix(message, prefix) {
+		message = prefix + " " + message
+	}
+	return message + "\n\n" + commitSignature(name, email, via)
+}
+
+func commitSignature(name, email, via string) string {
+	who := strings.TrimSpace(name)
+	if email != "" {
+		who += " <" + email + ">"
+	}
+	return "Changed-By: " + who + "\nChanged-Via: " + via
 }

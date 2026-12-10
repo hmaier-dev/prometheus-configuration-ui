@@ -75,7 +75,7 @@ func NewAuth(cfg AppConfig) (*Auth, error) {
 		}
 	case "proxy":
 	case "none":
-		slog.Warn("Login ausgeschaltet (AUTH_MODE=none): jeder mit Zugriff auf die UI kann committen, Autor aller Commits ist DEV_USER_NAME", "user", cfg.DevUserName, "email", cfg.DevUserEmail)
+		slog.Warn("Login ausgeschaltet (AUTH_MODE=none): jeder mit Zugriff auf die UI kann committen, der Name für den Commit wird im Formular abgefragt", "user", cfg.DevUserName, "email", cfg.DevUserEmail)
 	default:
 		return nil, fmt.Errorf("unbekannter AUTH_MODE %q (oidc|proxy|none)", cfg.AuthMode)
 	}
