@@ -260,7 +260,14 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	fail := func(msg string, err error) {
 		slog.Warn("Login fehlgeschlagen", "reason", msg, "err", err)
-		http.Error(w, "Anmeldung fehlgeschlagen: "+msg, http.StatusUnauthorized)
+		text := "Anmeldung fehlgeschlagen: " + msg
+		if err != nil {
+			text += "\n\nDetails: " + err.Error()
+		}
+		if hint := oidcHint(err); hint != "" {
+			text += "\n\nLösung: " + hint
+		}
+		http.Error(w, text, http.StatusUnauthorized)
 	}
 	p, err := a.oidcProvider(r.Context())
 	if err != nil {
@@ -289,8 +296,12 @@ func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idt, err := p.Verifier(&oidc.Config{ClientID: a.cfg.OIDCClientID}).Verify(oidcCtx(r.Context()), rawID)
-	if err != nil || idt.Nonce != ls.Nonce {
+	if err != nil {
 		fail("id_token ungültig", err)
+		return
+	}
+	if idt.Nonce != ls.Nonce {
+		fail("id_token ungültig (Nonce passt nicht), bitte erneut anmelden", nil)
 		return
 	}
 	claims := map[string]any{}
@@ -343,4 +354,27 @@ func (a *Auth) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/app.css">
 <body class="bg-slate-100 grid place-items-center h-screen"><div class="card p-8 text-center space-y-4">
 <p class="text-slate-700">Du wurdest abgemeldet.</p><a class="btn-primary" href="/auth/login">Erneut anmelden</a></div></body>`)
+}
+
+// oidcHint explains common provider misconfigurations behind a login error.
+func oidcHint(err error) string {
+	if err == nil {
+		return ""
+	}
+	e := err.Error()
+	switch {
+	case strings.Contains(e, `"HS256"`), strings.Contains(e, `"HS384"`), strings.Contains(e, `"HS512"`):
+		return "Der Provider signiert das id_token mit dem Client-Secret (HS256). " +
+			"Bei Authentik im OAuth2-Provider unter „Signing Key“ ein Zertifikat wählen " +
+			"(z.B. „authentik Self-signed Certificate“), dann wird mit RS256 signiert."
+	case strings.Contains(e, "expected audience"):
+		return "OIDC_CLIENT_ID gehört nicht zum Provider, der das Token ausgestellt hat."
+	case strings.Contains(e, "issued by a different provider"):
+		return "OIDC_ISSUER passt nicht zum Issuer im Token (bei Authentik: Issuer-Modus des Providers prüfen)."
+	case strings.Contains(e, "token is expired"), strings.Contains(e, "before the nbf"):
+		return "Die Uhren von Container und Provider weichen ab (NTP prüfen)."
+	case strings.Contains(e, "invalid_client"), strings.Contains(e, "unauthorized_client"):
+		return "OIDC_CLIENT_ID oder OIDC_CLIENT_SECRET stimmen nicht; Client-Typ muss „Confidential“ sein."
+	}
+	return ""
 }
