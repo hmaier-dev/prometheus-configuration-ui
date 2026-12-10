@@ -3,7 +3,9 @@
 <p class="mb-4 text-sm text-slate-500">Datei-basierte Service Discovery (<code>file_sd_configs</code>) und statische Targets der Jobs. file_sd-Dateien lädt Prometheus ohne Neustart.</p>
 
 <h2 class="mb-2 mt-6 font-semibold">Datei-basierte Targets</h2>
-{{if not .Files}}<p class="card p-4 text-sm text-slate-500">Kein Job nutzt <code>file_sd_configs</code>. Im Job-Editor unter „Targets“ kann eine Datei eingetragen werden.</p>{{end}}
+{{if .Open}}<div hx-get="/targets/edit?file={{.Open}}" hx-target="#panel" hx-trigger="load"></div>{{end}}
+<p class="mb-3 text-xs text-slate-500">Neue Target-Datei: im Job unter „Targets“ → „+ Target-Datei“ eintragen (oder statische Targets dort auslagern). Sie wird beim Übernehmen angelegt und erscheint hier.</p>
+{{if not .Files}}<p class="card p-4 text-sm text-slate-500">Kein Job nutzt <code>file_sd_configs</code>.</p>{{end}}
 <div class="grid gap-3 lg:grid-cols-2">
   {{range .Files}}
   <div class="card p-4">
@@ -43,8 +45,9 @@
     <div class="flex items-center border-b border-slate-200 px-5 py-3"><h2 class="font-mono font-semibold">{{.File}}</h2>{{template "panel_close"}}</div>
     <div class="flex-1 space-y-3 overflow-y-auto p-5">
       {{template "form_error" .Error}}
+      <div class="flex items-center"><span class="text-sm text-slate-500">{{len .Groups}} {{if eq (len .Groups) 1}}Gruppe{{else}}Gruppen{{end}}</span>
+        <button type="button" class="btn ml-auto text-xs" hx-get="/jobs/row?kind=static" hx-target="#sd-rows" hx-swap="afterbegin">+ Target-Gruppe</button></div>
       <div id="sd-rows" class="space-y-3">{{range .Groups}}{{template "row_static" .}}{{end}}</div>
-      <button type="button" class="btn-ghost text-xs" hx-get="/jobs/row?kind=static" hx-target="#sd-rows" hx-swap="beforeend">+ Target-Gruppe</button>
     </div>
     <div class="flex gap-2 border-t border-slate-200 px-5 py-3">
       <button type="button" class="btn ml-auto" onclick="closePanel()">Abbrechen</button>

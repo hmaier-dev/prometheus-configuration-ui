@@ -114,13 +114,37 @@
 
       <details open>
         <summary class="section-title">Targets</summary>
-        <div class="space-y-3 pt-3">
-          <div class="flex items-center"><h3 class="text-sm font-semibold">Statische Targets</h3>
-            <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=static" hx-target="#static-rows" hx-swap="beforeend">+ Target-Gruppe</button></div>
-          <div id="static-rows" class="space-y-3">{{range .Static}}{{template "row_static" .}}{{end}}</div>
-          <div class="flex items-center pt-2"><h3 class="text-sm font-semibold">Datei-basierte Targets (file_sd_configs)</h3><span class="ml-2 text-xs text-slate-400">relative Pfade gelten ab der Datei des Jobs</span>
-            <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=filesd" hx-target="#filesd-rows" hx-swap="beforeend">+ Datei</button></div>
-          <div id="filesd-rows" class="space-y-3">{{range .FileSD}}{{template "row_filesd" .}}{{end}}</div>
+        <div class="space-y-6 pt-3">
+          <section class="space-y-3">
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-semibold">Target-Dateien <span class="font-normal text-slate-400">(file_sd_configs)</span></h3>
+              <button type="button" class="btn ml-auto text-xs" hx-get="/jobs/row?kind=filesd" hx-target="#filesd-rows" hx-swap="afterbegin">+ Target-Datei</button>
+            </div>
+            <p class="text-xs text-slate-500">Targets liegen in einer eigenen Datei und werden unter „Targets“ gepflegt. Prometheus lädt sie ohne Reload neu. Mehrere Dateien pro Job möglich. Eine noch nicht vorhandene Datei wird beim Übernehmen leer angelegt.</p>
+            <div id="filesd-rows" class="space-y-3">{{range .FileSD}}{{template "row_filesd" .}}{{end}}</div>
+          </section>
+
+          <section class="space-y-3">
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-semibold">Statische Targets <span class="font-normal text-slate-400">(static_configs)</span></h3>
+              {{if .Static}}<span class="text-xs text-slate-400">{{len .Static}} {{if eq (len .Static) 1}}Gruppe{{else}}Gruppen{{end}}</span>{{end}}
+              <button type="button" class="btn ml-auto text-xs" hx-get="/jobs/row?kind=static" hx-target="#static-rows" hx-swap="afterbegin">+ Target-Gruppe</button>
+            </div>
+            {{if and (ge .Index 0) .Static}}
+            <details class="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm">
+              <summary class="cursor-pointer font-medium text-sky-800">Statische Targets in eine Target-Datei auslagern …</summary>
+              <div class="mt-2 space-y-2">
+                <p class="text-xs text-sky-900">Alle Gruppen unten (Targets mit Labels) wandern in eine neue file_sd-Datei, der Job verweist danach nur noch auf diese Datei.</p>
+                <div class="flex gap-2">
+                  <input class="input font-mono text-sm" name="to_filesd_name" value="{{.ToFileSDName}}" placeholder="{{.SuggestedSDFile}}">
+                  <button type="button" class="btn-primary shrink-0 text-xs" hx-post="/jobs/save" hx-vals='{"to_filesd": "1"}' hx-target="body" hx-confirm="Statische Targets in eine Target-Datei auslagern und Job übernehmen?">Auslagern &amp; übernehmen</button>
+                </div>
+                <p class="text-xs text-slate-500">Pfad relativ zur prometheus.yml. Leer = <code>{{.SuggestedSDFile}}</code>.</p>
+              </div>
+            </details>
+            {{end}}
+            <div id="static-rows" class="space-y-3">{{range .Static}}{{template "row_static" .}}{{end}}</div>
+          </section>
           <p class="text-xs text-slate-500">Andere Service-Discovery-Typen (Kubernetes, Consul, DNS, …) unter „Weitere Parameter“.</p>
         </div>
       </details>
@@ -187,21 +211,30 @@
 {{define "extra_yaml"}}<textarea id="extra_yaml" class="input code" rows="{{rows . 8}}" spellcheck="false" name="extra_yaml" placeholder="kubernetes_sd_configs:&#10;  - role: pod">{{.}}</textarea>{{end}}
 
 {{define "row_static"}}
-<div data-row class="rounded-md border border-slate-200 p-3">
+<div data-row class="rounded-md border p-3 {{if .New}}border-prom ring-2 ring-orange-100{{else}}border-slate-200{{end}}">
   <input type="hidden" name="static_id" value="{{.ID}}">
   <div class="mb-1 flex"><label class="label">Targets (host:port, eins pro Zeile)</label>
     <button type="button" class="icon-btn ml-auto hover:text-red-600" title="Gruppe entfernen" onclick="this.closest('[data-row]').remove()">✕</button></div>
-  <textarea class="input code" rows="{{rows .Targets 3}}" name="static_targets_{{.ID}}" placeholder="server1:9100&#10;server2:9100">{{.Targets}}</textarea>
+  <textarea class="input code" rows="{{rows .Targets 3}}" name="static_targets_{{.ID}}" placeholder="server1:9100&#10;server2:9100" {{if .New}}autofocus{{end}}>{{.Targets}}</textarea>
   <label class="label mt-2">Labels für diese Targets <span class="font-normal text-slate-400">– eine Zeile pro Label: name=wert</span></label>
   <textarea class="input code" rows="{{rows .Labels 2}}" name="static_labels_{{.ID}}" placeholder="env=prod">{{.Labels}}</textarea>
 </div>
 {{end}}
 
 {{define "row_filesd"}}
-<div data-row class="grid gap-2 rounded-md border border-slate-200 p-3 sm:grid-cols-[1fr_140px_auto]">
+<div data-row class="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_140px_auto] {{if .New}}border-prom ring-2 ring-orange-100{{else}}border-slate-200{{end}}">
   <input type="hidden" name="filesd_id" value="{{.ID}}">
-  <div><label class="label">Dateien (relativ zur prometheus.yml, Globs erlaubt)</label>
-    <textarea class="input code" rows="2" name="filesd_files_{{.ID}}" placeholder="targets/web.yml">{{.Files}}</textarea></div>
+  <div><label class="label">Dateien <span class="font-normal text-slate-400">– eine pro Zeile, Globs erlaubt, relativ zur Datei des Jobs</span></label>
+    <textarea class="input code" rows="{{rows .Files 1}}" name="filesd_files_{{.ID}}" placeholder="targets/web.yml" {{if .New}}autofocus{{end}}>{{.Files}}</textarea>
+    {{if .Info}}<ul class="mt-1 space-y-0.5 text-xs">{{range .Info}}
+      <li class="flex items-center gap-2">
+        <code class="text-slate-600">{{or .Path .Raw}}</code>
+        {{if .Glob}}<span class="text-slate-500">{{.Matches}} {{if eq .Matches 1}}Datei{{else}}Dateien{{end}}</span>
+        {{else if .Exists}}<span class="text-emerald-700">✔ {{.Count}} Targets</span><a class="text-prom hover:underline" href="/targets?open={{.Path}}" target="_blank">bearbeiten ↗</a>
+        {{else if .Path}}<span class="text-amber-700">neu – wird beim Übernehmen angelegt</span>
+        {{else}}<span class="text-red-700">Pfad liegt außerhalb des Repos</span>{{end}}
+      </li>{{end}}</ul>{{end}}
+  </div>
   <div><label class="label">refresh_interval</label><input class="input" name="filesd_refresh_{{.ID}}" value="{{.Refresh}}" placeholder="5m"></div>
   <button type="button" class="icon-btn self-start hover:text-red-600" onclick="this.closest('[data-row]').remove()">✕</button>
 </div>

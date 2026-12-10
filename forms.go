@@ -45,8 +45,23 @@ var tlsKeys = []string{"ca_file", "cert_file", "key_file", "server_name", "insec
 var relabelActions = []string{"replace", "keep", "drop", "keepequal", "dropequal", "hashmod", "labelmap",
 	"labeldrop", "labelkeep", "lowercase", "uppercase"}
 
-type TargetGroupForm struct{ ID, Targets, Labels string }
-type FileSDForm struct{ ID, Files, Refresh string }
+type TargetGroupForm struct {
+	ID, Targets, Labels string
+	New                 bool // freshly added row: focus it
+}
+
+type FileSDForm struct {
+	ID, Files, Refresh string
+	New                bool
+	Info               []SDFileInfo // resolved files, for display
+}
+
+// SDFileInfo describes one entry of a file_sd_configs files list.
+type SDFileInfo struct {
+	Raw, Path      string
+	Glob, Exists   bool
+	Count, Matches int
+}
 type RelabelForm struct {
 	ID, SourceLabels, Separator, Regex, TargetLabel, Replacement, Action, Modulus string
 }
@@ -54,6 +69,8 @@ type RelabelForm struct {
 type JobForm struct {
 	Index                                                       int // -1 = new
 	File, OrigFile, NewFile                                     string
+	ToFileSD                                                    bool   // move static targets into a file_sd file
+	ToFileSDName, SuggestedSDFile                               string // relative to the config dir
 	JobName, ScrapeInterval, ScrapeTimeout, MetricsPath, Scheme string
 	SampleLimit                                                 string
 	HonorLabels, HonorTimestamps                                bool
@@ -146,6 +163,7 @@ func jobFormFromRequest(r *http.Request) *JobForm {
 		ExtraYAML: r.PostFormValue("extra_yaml")}
 	f.Index, _ = strconv.Atoi(r.PostFormValue("index"))
 	f.File, f.OrigFile, f.NewFile = r.PostFormValue("file"), r.PostFormValue("orig_file"), strings.TrimSpace(r.PostFormValue("new_file"))
+	f.ToFileSD, f.ToFileSDName = r.PostFormValue("to_filesd") == "1", strings.TrimSpace(r.PostFormValue("to_filesd_name"))
 	for _, id := range r.PostForm["static_id"] {
 		f.Static = append(f.Static, TargetGroupForm{ID: id, Targets: r.PostFormValue("static_targets_" + id),
 			Labels: r.PostFormValue("static_labels_" + id)})

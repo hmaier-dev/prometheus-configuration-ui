@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -282,7 +283,124 @@ func (s *Server) prepJobForm(uid string, f *JobForm) *JobForm {
 	f.Files = s.jobFiles(uid)
 	f.ConfigPath = s.settings.Get().ConfigPath
 	f.ScrapeDir = path.Join(path.Dir(f.ConfigPath), s.scrapeDir(uid))
+	f.SuggestedSDFile = "targets/" + cmpOr(safeName(f.JobName), "job") + ".yml"
+	jobFile := f.File
+	if !slices.Contains(f.Files, jobFile) {
+		jobFile = f.ConfigPath
+	}
+	for i := range f.FileSD {
+		f.FileSD[i].Info = s.sdFileInfo(uid, path.Dir(jobFile), f.FileSD[i].Files)
+	}
 	return f
+}
+
+func safeName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return '_'
+	}, strings.TrimSpace(s))
+}
+
+// sdFileInfo resolves the files of a file_sd entry (relative to the job's file).
+func (s *Server) sdFileInfo(uid, base, files string) []SDFileInfo {
+	st := s.settings.Get()
+	var out []SDFileInfo
+	for _, raw := range splitItems(files) {
+		in := SDFileInfo{Raw: raw}
+		rp, ok := toRepoPattern(st, base, raw)
+		if !ok {
+			out = append(out, in)
+			continue
+		}
+		in.Path = rp
+		if hasMeta(rp) {
+			in.Glob = true
+			for _, f := range slices.Concat(s.repo.ListFiles(), s.drafts.Paths(uid)) {
+				if m, _ := path.Match(rp, f); m {
+					in.Matches++
+				}
+			}
+		} else if b, exists, _, _ := s.effective(uid, rp); exists {
+			in.Exists = true
+			var groups []struct {
+				Targets []string `yaml:"targets"`
+			}
+			_ = yaml.Unmarshal(b, &groups)
+			for _, g := range groups {
+				in.Count += len(g.Targets)
+			}
+		}
+		out = append(out, in)
+	}
+	return out
+}
+
+// relPath is p relative to dir (both repo paths), as used in file_sd_configs.
+func relPath(dir, p string) string {
+	if r, err := filepath.Rel(filepath.FromSlash(dir), filepath.FromSlash(p)); err == nil {
+		return filepath.ToSlash(r)
+	}
+	return p
+}
+
+// moveStaticToFileSD writes the static target groups of the form into a new
+// file_sd file and replaces them in the form by a reference to it.
+func (s *Server) moveStaticToFileSD(uid string, f *JobForm) (string, error) {
+	cfgDir := path.Dir(s.settings.Get().ConfigPath)
+	name := cmpOr(f.ToFileSDName, "targets/"+cmpOr(safeName(f.JobName), "job")+".yml")
+	if ext := strings.ToLower(path.Ext(name)); ext != ".yml" && ext != ".yaml" {
+		name += ".yml"
+	}
+	p, err := safeRepoPath(path.Join(cfgDir, strings.TrimPrefix(path.Clean("/"+name), "/")))
+	if err != nil {
+		return "", err
+	}
+	if _, exists, _, _ := s.effective(uid, p); exists {
+		return "", fmt.Errorf("Target-Datei %s existiert bereits. Anderen Namen wählen oder die Datei oben unter „Target-Dateien“ eintragen", p)
+	}
+	sd := &SDForm{File: p, Groups: f.Static}
+	seq, err := sd.toNode()
+	if err != nil {
+		return "", err
+	}
+	if len(seq.Content) == 0 {
+		return "", errors.New("Keine statischen Targets zum Auslagern vorhanden")
+	}
+	out, err := encodeYAML(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{seq}})
+	if err != nil {
+		return "", err
+	}
+	if err := s.storeDraft(uid, p, out); err != nil {
+		return "", err
+	}
+	f.Static = nil
+	f.FileSD = append([]FileSDForm{{ID: newID(), Files: relPath(path.Dir(f.File), p)}}, f.FileSD...)
+	f.ToFileSD, f.ToFileSDName = false, ""
+	return p, nil
+}
+
+// createMissingSDFiles creates the plain (non-glob) file_sd files of the job
+// that do not exist yet, as empty target lists.
+func (s *Server) createMissingSDFiles(uid string, f *JobForm) ([]string, error) {
+	var created []string
+	for _, row := range f.FileSD {
+		for _, in := range s.sdFileInfo(uid, path.Dir(f.File), row.Files) {
+			if in.Glob || in.Exists || in.Path == "" {
+				continue
+			}
+			p, err := safeRepoPath(in.Path)
+			if err != nil {
+				return created, fmt.Errorf("Target-Datei %q: %w", in.Raw, err)
+			}
+			if err := s.storeDraft(uid, p, []byte("[]\n")); err != nil {
+				return created, err
+			}
+			created = append(created, p)
+		}
+	}
+	return created, nil
 }
 
 // defaultJobFile is where a new job goes: the requested file, else the
@@ -329,7 +447,7 @@ func (s *Server) jobSave(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	_ = r.ParseForm()
 	f := jobFormFromRequest(r)
-	oldName, err := s.saveJob(u.Sub, f)
+	oldName, notes, err := s.saveJob(u.Sub, f)
 	if err != nil {
 		f.Error = err.Error()
 		s.formError(w, "job_edit", s.prepJobForm(u.Sub, f))
@@ -345,48 +463,70 @@ func (s *Server) jobSave(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.drafts.AddLog(u.Sub, "Job geändert: "+f.JobName)
 	}
-	s.renderJobs(w, r, "Job „"+f.JobName+"“ gespeichert – noch nicht committet", "")
+	for _, n := range notes {
+		s.drafts.AddLog(u.Sub, n)
+	}
+	msg := "Job „" + f.JobName + "“ gespeichert – noch nicht committet"
+	if len(notes) > 0 {
+		msg += ". " + strings.Join(notes, ". ")
+	}
+	s.renderJobs(w, r, msg, "")
 }
 
 // saveJob writes the form into its file. A changed target file moves the job.
-func (s *Server) saveJob(uid string, f *JobForm) (oldName string, err error) {
+func (s *Server) saveJob(uid string, f *JobForm) (oldName string, notes []string, err error) {
 	files := s.jobFiles(uid)
 	if f.Index >= 0 && !slices.Contains(files, f.OrigFile) {
-		return "", errors.New("Job existiert nicht mehr (wurde zwischenzeitlich geändert?)")
+		return "", nil, errors.New("Job existiert nicht mehr (wurde zwischenzeitlich geändert?)")
 	}
 	if f.File != newFileOption && !slices.Contains(files, f.File) {
-		return "", fmt.Errorf("%s ist keine Scrape-Konfiguration", f.File)
+		return "", nil, fmt.Errorf("%s ist keine Scrape-Konfiguration", f.File)
 	}
 	// job names must be unique across all files
 	jobs, _ := s.loadJobs(uid)
 	for _, j := range jobs {
 		if (j.File != f.OrigFile || j.Index != f.Index) && mapStr(j.Node, "job_name") == f.JobName {
-			return "", fmt.Errorf("Ein Job %q existiert bereits (in %s)", f.JobName, j.File)
+			return "", nil, fmt.Errorf("Ein Job %q existiert bereits (in %s)", f.JobName, j.File)
 		}
 	}
 	if f.Index >= 0 {
 		// check the job still is where the form came from, before anything is written
 		doc, _, err := s.loadDoc(uid, f.OrigFile)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if sc := mapGet(docRoot(doc, yaml.MappingNode), "scrape_configs"); sc == nil || f.Index >= len(sc.Content) {
-			return "", errors.New("Job existiert nicht mehr (wurde zwischenzeitlich geändert?)")
+			return "", nil, errors.New("Job existiert nicht mehr (wurde zwischenzeitlich geändert?)")
 		}
-		if _, err := f.toNode(nil); err != nil {
-			return "", err
-		}
+	}
+	// catch form errors before any file is created
+	if _, err := f.toNode(nil); err != nil {
+		return "", nil, err
 	}
 	if f.File == newFileOption {
 		p, err := s.createScrapeFile(uid, f.NewFile)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		f.File, f.NewFile = p, ""
 	}
+	if f.ToFileSD {
+		p, err := s.moveStaticToFileSD(uid, f)
+		if err != nil {
+			return "", nil, err
+		}
+		notes = append(notes, fmt.Sprintf("Targets von %s nach %s ausgelagert", f.JobName, p))
+	}
+	created, err := s.createMissingSDFiles(uid, f)
+	for _, c := range created {
+		notes = append(notes, "Target-Datei angelegt: "+c)
+	}
+	if err != nil {
+		return "", notes, err
+	}
 
 	if f.Index < 0 {
-		return "", s.editDoc(uid, f.File, func(doc *yaml.Node) error {
+		return "", notes, s.editDoc(uid, f.File, func(doc *yaml.Node) error {
 			n, err := f.toNode(nil)
 			if err != nil {
 				return err
@@ -415,9 +555,9 @@ func (s *Server) saveJob(uid string, f *JobForm) (oldName string, err error) {
 		return nil
 	})
 	if err != nil || moved == nil {
-		return oldName, err
+		return oldName, notes, err
 	}
-	return oldName, s.editDoc(uid, f.File, func(doc *yaml.Node) error {
+	return oldName, notes, s.editDoc(uid, f.File, func(doc *yaml.Node) error {
 		sc := jobSeq(doc)
 		sc.Content = append(sc.Content, moved)
 		sc.Style = 0

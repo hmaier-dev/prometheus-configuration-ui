@@ -12,17 +12,23 @@ services:
       # RHEL/Rocky/Alma/Fedora: /etc/pki/tls/certs/ca-bundle.crt
       - /etc/ssl/certs/ca-certificates.crt:/certs/ca.crt:ro
     environment:
-      # Öffentliche URL der UI (OIDC-Redirect: <BASE_URL>/auth/callback)
+      # Öffentliche URL der UI (bei OIDC: Redirect <BASE_URL>/auth/callback)
       BASE_URL: https://promgui.example.com
 
       # --- Anmeldung -------------------------------------------------------
-      # oidc  = Login über OIDC (z.B. Gitea, Keycloak, Authentik, Entra ID)
+      # none  = kein Login (Standard). Jeder, der die UI erreicht, kann
+      #         committen; Autor aller Commits ist DEV_USER_NAME/DEV_USER_EMAIL.
+      # oidc  = Login über OIDC (z.B. Gitea, Keycloak, Authentik, Entra ID),
+      #         jeder Commit trägt dann den angemeldeten Benutzer als Autor
       # proxy = Benutzer kommt per Header von einem vorgeschalteten oauth2-proxy
-      # none  = keine Anmeldung (nur lokal zum Testen!)
-      AUTH_MODE: oidc
-      OIDC_ISSUER: https://gitea.example.com/
-      OIDC_CLIENT_ID: ""
-      OIDC_CLIENT_SECRET: ""
+      AUTH_MODE: none
+      DEV_USER_NAME: Prometheus Config UI
+      DEV_USER_EMAIL: promgui@example.com
+
+      # Nur bei AUTH_MODE=oidc:
+      # OIDC_ISSUER: https://gitea.example.com/
+      # OIDC_CLIENT_ID: ""
+      # OIDC_CLIENT_SECRET: ""
       # OIDC_SCOPES: openid,profile,email,groups
       # OIDC_GROUPS_CLAIM: groups
 
