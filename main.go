@@ -4,7 +4,7 @@ import (
 	"context"
 	"embed"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,21 +17,22 @@ import (
 var webFS embed.FS
 
 func main() {
+	setupLogging()
 	cfg := loadAppConfig()
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		log.Fatal(err)
+		fatal("Datenverzeichnis anlegen", err, "dir", cfg.DataDir)
 	}
 	// must run before anything opens a TLS connection
 	setupCACerts(env("EXTRA_CA_CERTS", "/certs"), cfg.DataDir)
 	auth, err := NewAuth(cfg)
 	if err != nil {
-		log.Fatal(err)
+		fatal("Anmeldung einrichten", err, "auth_mode", cfg.AuthMode)
 	}
 	settings := NewSettingsStore(cfg.DataDir)
 	webRoot, _ := fs.Sub(webFS, "web")
 	tmpl, err := loadTemplates(webRoot)
 	if err != nil {
-		log.Fatal(err)
+		fatal("Templates laden", err)
 	}
 	srv := &Server{
 		cfg:      cfg,
@@ -48,7 +49,7 @@ func main() {
 			if settings.Get().Configured() {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 				if err := srv.repo.Sync(ctx); err != nil {
-					log.Printf("sync: %v", err)
+					slog.Error("git sync fehlgeschlagen", "err", err)
 				}
 				cancel()
 			}
@@ -71,9 +72,9 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
-		log.Printf("Prometheus Config UI läuft auf %s (auth=%s)", cfg.ListenAddr, cfg.AuthMode)
+		slog.Info("Prometheus Config UI gestartet", "addr", cfg.ListenAddr, "auth_mode", cfg.AuthMode)
 		if err := h.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatal(err)
+			fatal("HTTP-Server", err)
 		}
 	}()
 	stop := make(chan os.Signal, 1)
@@ -87,7 +88,7 @@ func main() {
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			log.Printf("%s %s", r.Method, r.URL.Path)
+			slog.Info("request", "method", r.Method, "path", r.URL.Path)
 		}
 		next.ServeHTTP(w, r)
 	})
