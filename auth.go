@@ -46,7 +46,10 @@ type Auth struct {
 
 	mu       sync.Mutex
 	provider *oidc.Provider
-	oauth    oauth2.Config
+	// last failed discovery, answered from cache for a short while
+	provErr   error
+	provErrAt time.Time
+	oauth     oauth2.Config
 }
 
 const sessionCookie = "promgui_session"
@@ -185,16 +188,34 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 
 // --- OIDC ---
 
+// oidcTimeout bounds every request to the identity provider. Without it an
+// unreachable issuer would let the login (and every login after it) hang.
+const oidcTimeout = 10 * time.Second
+
+var oidcHTTP = &http.Client{Timeout: oidcTimeout}
+
+// oidcCtx makes go-oidc and oauth2 use the client with timeout.
+func oidcCtx(ctx context.Context) context.Context {
+	return oidc.ClientContext(ctx, oidcHTTP)
+}
+
 func (a *Auth) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.provider != nil {
 		return a.provider, nil
 	}
-	p, err := oidc.NewProvider(ctx, a.cfg.OIDCIssuer)
+	if a.provErr != nil && time.Since(a.provErrAt) < 30*time.Second {
+		return nil, a.provErr
+	}
+	p, err := oidc.NewProvider(oidcCtx(ctx), a.cfg.OIDCIssuer)
 	if err != nil {
+		a.provErr, a.provErrAt = err, time.Now()
+		slog.Error("OIDC-Provider nicht erreichbar", "issuer", a.cfg.OIDCIssuer,
+			"discovery", strings.TrimSuffix(a.cfg.OIDCIssuer, "/")+"/.well-known/openid-configuration", "err", err)
 		return nil, err
 	}
+	slog.Info("OIDC-Provider gefunden", "issuer", a.cfg.OIDCIssuer, "redirect_url", a.cfg.BaseURL+"/auth/callback")
 	a.provider = p
 	a.oauth = oauth2.Config{
 		ClientID:     a.cfg.OIDCClientID,
@@ -225,7 +246,10 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.oidcProvider(r.Context()); err != nil {
-		http.Error(w, "OIDC-Provider nicht erreichbar: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "OIDC-Provider nicht erreichbar: "+err.Error()+"\n\n"+
+			"Geprüft wird "+strings.TrimSuffix(a.cfg.OIDCIssuer, "/")+"/.well-known/openid-configuration (OIDC_ISSUER). "+
+			"Bei Authentik lautet der Issuer https://<host>/application/o/<slug>/. "+
+			"Der Container muss diese Adresse selbst erreichen können.", http.StatusBadGateway)
 		return
 	}
 	ls := loginState{State: randString(), Nonce: randString(), Verifier: oauth2.GenerateVerifier(), Exp: time.Now().Add(10 * time.Minute).Unix()}
@@ -254,7 +278,7 @@ func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		fail(e+": "+r.URL.Query().Get("error_description"), nil)
 		return
 	}
-	tok, err := a.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), oauth2.VerifierOption(ls.Verifier))
+	tok, err := a.oauth.Exchange(oidcCtx(r.Context()), r.URL.Query().Get("code"), oauth2.VerifierOption(ls.Verifier))
 	if err != nil {
 		fail("Token-Austausch", err)
 		return
@@ -264,7 +288,7 @@ func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		fail("kein id_token", nil)
 		return
 	}
-	idt, err := p.Verifier(&oidc.Config{ClientID: a.cfg.OIDCClientID}).Verify(r.Context(), rawID)
+	idt, err := p.Verifier(&oidc.Config{ClientID: a.cfg.OIDCClientID}).Verify(oidcCtx(r.Context()), rawID)
 	if err != nil || idt.Nonce != ls.Nonce {
 		fail("id_token ungültig", err)
 		return
@@ -272,7 +296,7 @@ func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	claims := map[string]any{}
 	_ = idt.Claims(&claims)
 	if claims["email"] == nil || claims[a.cfg.OIDCGroupsClaim] == nil {
-		if ui, err := p.UserInfo(r.Context(), oauth2.StaticTokenSource(tok)); err == nil {
+		if ui, err := p.UserInfo(oidcCtx(r.Context()), oauth2.StaticTokenSource(tok)); err == nil {
 			extra := map[string]any{}
 			_ = ui.Claims(&extra)
 			for k, v := range extra {

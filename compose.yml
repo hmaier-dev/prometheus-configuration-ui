@@ -5,6 +5,8 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+    # Hinter Traefik o.ä.: den Container ins Netz des Proxys hängen, z.B.
+    # networks: [proxy]   (plus networks: proxy: external: true auf oberster Ebene)
     volumes:
       - promgui-data:/data            # Klon des Repos, Entwürfe der Nutzer, Einstellungen
       # CA-Bundle vom Host (enthält z.B. die interne Firmen-CA). Alle Dateien
@@ -25,7 +27,11 @@ services:
       DEV_USER_NAME: Prometheus Config UI
       DEV_USER_EMAIL: promgui@example.com
 
-      # Nur bei AUTH_MODE=oidc:
+      # Nur bei AUTH_MODE=oidc. Issuer genau wie in der Discovery des Providers:
+      #   Gitea:     https://gitea.example.com/
+      #   Authentik: https://auth.example.com/application/o/<slug>/
+      #   Keycloak:  https://kc.example.com/realms/<realm>
+      # Redirect-URI beim Provider eintragen: <BASE_URL>/auth/callback
       # OIDC_ISSUER: https://gitea.example.com/
       # OIDC_CLIENT_ID: ""
       # OIDC_CLIENT_SECRET: ""
