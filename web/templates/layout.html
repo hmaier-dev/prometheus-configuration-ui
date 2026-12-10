@@ -103,3 +103,11 @@
 
 {{define "panel_close"}}<button type="button" class="icon-btn ml-auto" onclick="closePanel()" title="Schließen (Esc)">✕</button>{{end}}
 {{define "form_error"}}{{if .}}<div class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{{.}}</div>{{end}}{{end}}
+
+{{define "path_problems"}}{{if .}}
+<div class="card mb-4 border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+  <p class="font-semibold">Einträge in der prometheus.yml, die auf keine Datei im Repository zeigen:</p>
+  <ul class="mt-1 list-disc pl-5 font-mono text-xs">{{range .}}<li>{{.}}</li>{{end}}</ul>
+  <p class="mt-2 text-xs">Relative Pfade gelten ab dem Ordner der prometheus.yml. Absolute Pfade werden über <code>PROM_MOUNT_PATH</code> (Ordner, in dem Prometheus das Repo sieht) aufs Repo abgebildet. Beides unter „Git-Anbindung“ prüfen.</p>
+</div>
+{{end}}{{end}}

@@ -1,0 +1,5 @@
+scrape_configs:
+  # Webserver aus Datei (file_sd), Pfad relativ zu dieser Datei
+  - job_name: nginx
+    file_sd_configs:
+      - files: ['../targets/nginx.yml']

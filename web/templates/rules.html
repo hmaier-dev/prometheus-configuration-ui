@@ -10,6 +10,7 @@
   </div>
 </div>
 <div id="rulelist">
+{{template "path_problems" .Problems}}
 {{if not .Files}}<p class="card p-6 text-center text-slate-500">In <code>{{.ConfigPath}}</code> sind keine <code>rule_files</code> eingetragen. Lege eine neue Regeldatei an.</p>{{end}}
 {{range .Files}}{{$file := .Path}}
 <div class="mb-6">

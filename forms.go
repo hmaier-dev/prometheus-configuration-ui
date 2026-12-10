@@ -53,6 +53,7 @@ type RelabelForm struct {
 
 type JobForm struct {
 	Index                                                       int // -1 = new
+	File, OrigFile, NewFile                                     string
 	JobName, ScrapeInterval, ScrapeTimeout, MetricsPath, Scheme string
 	SampleLimit                                                 string
 	HonorLabels, HonorTimestamps                                bool
@@ -70,6 +71,8 @@ type JobForm struct {
 	GlobalInterval, GlobalTimeout string
 	Actions                       []string
 	Snippets                      []string
+	Files                         []string
+	ConfigPath, ScrapeDir         string
 }
 
 func relabelFromNode(seq *yaml.Node) []RelabelForm {
@@ -142,6 +145,7 @@ func jobFormFromRequest(r *http.Request) *JobForm {
 		TLSServerName: field(r, "tls_server_name"), TLSInsecure: checked(r, "tls_insecure"),
 		ExtraYAML: r.PostFormValue("extra_yaml")}
 	f.Index, _ = strconv.Atoi(r.PostFormValue("index"))
+	f.File, f.OrigFile, f.NewFile = r.PostFormValue("file"), r.PostFormValue("orig_file"), strings.TrimSpace(r.PostFormValue("new_file"))
 	for _, id := range r.PostForm["static_id"] {
 		f.Static = append(f.Static, TargetGroupForm{ID: id, Targets: r.PostFormValue("static_targets_" + id),
 			Labels: r.PostFormValue("static_labels_" + id)})

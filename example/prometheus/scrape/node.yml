@@ -1,0 +1,14 @@
+scrape_configs:
+  # Alle Linux-Server
+  - job_name: node
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - srv-app-01:9100
+          - srv-app-02:9100
+        labels:
+          env: prod
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: '([^:]+):\d+'
+        target_label: hostname

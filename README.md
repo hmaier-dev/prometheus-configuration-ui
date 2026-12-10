@@ -10,11 +10,11 @@ Targets (file_sd) und globale Einstellungen**. Datenbasis ist immer das Git-Repo
 
 | Bereich | Was geht in der UI |
 |---|---|
-| **Scrape-Jobs** | Anlegen, duplizieren, löschen. Formular für Intervall, Timeout, Pfad, Scheme, `honor_labels`, Params, statische Targets mit Labels, `file_sd_configs`, Basic Auth / Bearer, TLS, `relabel_configs` / `metric_relabel_configs`. Alles andere (Kubernetes-/Consul-/DNS-SD, oauth2, Limits …) als YAML-Feld mit Vorlagen. |
+| **Scrape-Jobs** | Jobs aus der `prometheus.yml` **und** aus allen Dateien von `scrape_config_files` (z.B. `scrape/*.yml`), nach Datei gruppiert und filterbar. Anlegen (auch in neuer Datei), duplizieren, zwischen Dateien verschieben, löschen. Formular für Intervall, Timeout, Pfad, Scheme, `honor_labels`, Params, statische Targets mit Labels, `file_sd_configs`, Basic Auth / Bearer, TLS, `relabel_configs` / `metric_relabel_configs`. Alles andere (Kubernetes-/Consul-/DNS-SD, oauth2, Limits …) als YAML-Feld mit Vorlagen. |
 | **Alerts & Regeln** | Regeldateien aus `rule_files` (auch Globs), Gruppen, Alerts und Recording Rules. Severity per Klick, Labels, Annotations (mehrzeilig, Templates), neue Regeldatei inkl. Eintrag in `rule_files`. |
 | **Targets** | file_sd-Dateien (YAML/JSON) bearbeiten, Übersicht aller statischen Targets. |
 | **Global & Weiteres** | `global` (Intervalle, `external_labels`), `rule_files`, sowie `alerting`, `remote_write`, `storage` usw. als YAML-Blöcke. |
-| **YAML-Dateien** | Experten-Modus: jede Datei als Text bearbeiten. |
+| **YAML-Dateien** | Experten-Modus: jede Datei als Text bearbeiten. Eingebundene Dateien oben, alle weiteren YAML/JSON-Dateien des Repos darunter. |
 | **Änderungen** | Diff aller eigenen Änderungen, Prüfung mit `promtool`, Commit & Push **oder** Pull Request in Gitea. |
 | **Historie** | `git log` mit Autor, Datum, Link zum Commit in Gitea, filterbar nach Datei. |
 | **Git-Anbindung** | Repo-URL, Branch, Token, Pfad der `prometheus.yml`, Direkt-Commit vs. PR, Verbindungstest. |
@@ -138,17 +138,29 @@ Dort gespeicherte Werte liegen in `/data/settings.json` und haben Vorrang vor de
 ### Repo-Layout
 
 Erwartet wird nur, dass die `prometheus.yml` irgendwo im Repo liegt (`PROM_CONFIG_PATH`).
-Regel- und Target-Dateien werden aus `rule_files` und `file_sd_configs` aufgelöst, relativ zur
-`prometheus.yml`. Absolute Pfade wie `/etc/prometheus/rules/*.yml` werden über `PROM_MOUNT_PATH`
-auf das Repo abgebildet. Ein Beispiel liegt in [`example/`](example/).
+Regel-, Scrape- und Target-Dateien werden aus `rule_files`, `scrape_config_files` und
+`file_sd_configs` aufgelöst, relativ zur `prometheus.yml`. Wie bei Prometheus gelten relative
+Pfade *innerhalb* einer Scrape-Datei (z.B. `file_sd_configs`) ab dem Ordner dieser Datei.
+Absolute Pfade wie `/etc/prometheus/rules/*.yml` werden über `PROM_MOUNT_PATH` auf das Repo
+abgebildet. Passt ein Eintrag auf keine Datei im Repo, zeigen „Alerts & Regeln“ bzw.
+„Scrape-Jobs“ einen Hinweis. Ein Beispiel liegt in [`example/`](example/).
 
 ```
-prometheus.yml
+prometheus.yml        # global, rule_files, scrape_config_files: [scrape/*.yml]
 rules/
   node.yml
+scrape/               # Scrape-Jobs, eine oder mehrere pro Datei
+  node.yml
+  web.yml
 targets/
   nginx.yml
 ```
+
+Neue Jobs landen standardmäßig in der letzten Scrape-Datei. Im Job-Formular lässt sich die Datei
+wählen oder eine neue anlegen (Ablage im Ordner des ersten `scrape_config_files`-Eintrags; passt
+kein Eintrag, wird die Datei in `scrape_config_files` eingetragen). Job-Namen müssen über alle
+Dateien eindeutig sein. Das prüft die UI beim Speichern und noch einmal vor dem Commit.
+`promtool check config --syntax-only` prüft Scrape-Dateien nicht mit, daher wird jede einzeln geprüft.
 
 ## Konfiguration (Umgebungsvariablen)
 
@@ -207,8 +219,11 @@ make run-dev REPO=file:///pfad/zu/einem/bare-repo.git PROM_CONFIG_PATH=prometheu
 | `auth.go` | OIDC-Login (PKCE), Proxy-Header-Modus, signierte Sessions, Admin-Prüfung |
 | `git.go` | Clone/Sync, Commit mit Author/Committer, Push, Gitea-PR-API |
 | `drafts.go` | Persönliche Entwürfe + Änderungsprotokoll pro Benutzer (in `/data/drafts`) |
-| `core.go` | Auflösung von rule_files/file_sd, Entwürfe bearbeiten, promtool-Validierung, Commit |
+| `core.go` | Auflösung von rule_files/scrape_config_files/file_sd, Entwürfe bearbeiten, promtool-Validierung, Commit |
+| `jobs.go` | Scrape-Jobs über mehrere Dateien: Liste, Formular, Speichern, Verschieben, neue Scrape-Datei |
 | `forms.go` | HTML-Formulare ↔ YAML (Jobs, Regeln, Targets, Global) |
+| `certs.go` | CA-Zertifikate einlesen und Bundle für git/OIDC bauen |
+| `logging.go` | slog-Setup (`LOG_LEVEL`, `LOG_FORMAT`) |
 | `ui.go` | Routen, Seiten und htmx-Fragmente |
 | `yamlutil.go` | Kommentar-erhaltendes Mergen in bestehendes YAML, YAML-Helfer, Diff |
 | `web/templates/` | HTML-Templates (Layout, eine Datei pro Bereich) |

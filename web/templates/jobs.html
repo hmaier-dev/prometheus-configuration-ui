@@ -1,43 +1,61 @@
 {{define "jobs"}}{{with .Data}}
 <div class="mb-4 flex flex-wrap items-center gap-3">
   <h1 class="text-xl font-semibold">Scrape-Jobs</h1>
-  <span class="text-sm text-slate-500">{{.Total}} Jobs in {{.ConfigPath}}</span>
-  {{if $.IsDraft .ConfigPath}}<span class="badge bg-amber-100 text-amber-800">nicht committete Änderungen</span>{{end}}
-  <div class="ml-auto flex gap-2">
-    <input class="input w-56" type="search" name="q" value="{{.Query}}" placeholder="Suchen…"
-           hx-get="/jobs" hx-trigger="input changed delay:300ms, search" hx-target="#joblist" hx-select="#joblist" hx-swap="outerHTML" hx-push-url="true">
-    <button class="btn-primary" hx-get="/jobs/edit?i=-1" hx-target="#panel">+ Neuer Job</button>
-  </div>
+  <span class="text-sm text-slate-500">{{.Total}} {{if eq .Total 1}}Job{{else}}Jobs{{end}} in {{len .Files}} {{if eq (len .Files) 1}}Datei{{else}}Dateien{{end}}</span>
+  <form class="ml-auto flex flex-wrap gap-2" hx-get="/jobs" hx-trigger="input delay:300ms, change, search" hx-target="#joblist" hx-select="#joblist" hx-swap="outerHTML" hx-push-url="true">
+    {{if gt (len .Files) 1}}
+    <select class="input w-64" name="file">
+      <option value="">Alle Dateien</option>
+      {{$sel := .File}}{{range .Files}}<option value="{{.}}" {{if eq . $sel}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    {{end}}
+    <input class="input w-56" type="search" name="q" value="{{.Query}}" placeholder="Suchen…">
+  </form>
+  <button type="button" class="btn-primary" hx-get="/jobs/edit?i=-1&f={{.File}}" hx-target="#panel">+ Neuer Job</button>
 </div>
-{{if .ParseError}}<div class="card mb-4 border-red-300 bg-red-50 p-4 text-sm text-red-800">{{.ParseError}}</div>{{end}}
 {{if not .Exists}}<div class="card mb-4 border-amber-300 bg-amber-50 p-4 text-sm text-amber-800"><b>{{.ConfigPath}}</b> existiert noch nicht im Repository – sie wird beim ersten Speichern angelegt. (Pfad unter „Git-Anbindung“ prüfen.)</div>{{end}}
-<div id="joblist" class="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
-  {{range .Jobs}}
-  <div class="card flex flex-col p-4 transition hover:shadow-md">
-    <div class="flex items-start gap-2">
-      <div class="min-w-0">
-        <button class="truncate text-left font-semibold hover:text-prom" hx-get="/jobs/edit?i={{.Index}}" hx-target="#panel">{{.Name}}</button>
-        <div class="mt-0.5 text-xs text-slate-500">{{.Scheme}}://…{{.Path}} · alle {{.Interval}}</div>
+{{template "path_problems" .Problems}}
+<div id="joblist" class="space-y-6">
+  {{range .Groups}}
+  <details open class="group">
+    <summary class="mb-2 flex cursor-pointer list-none items-center gap-2">
+      <span class="text-slate-400 transition group-open:rotate-90">▸</span>
+      <code class="text-sm font-semibold">{{.File}}</code>
+      <span class="text-xs text-slate-500">{{if ne (len .Jobs) .Total}}{{len .Jobs}} von {{end}}{{.Total}} {{if eq .Total 1}}Job{{else}}Jobs{{end}}</span>
+      {{if $.IsDraft .File}}<span class="badge bg-amber-100 text-amber-800">nicht committet</span>{{end}}
+    </summary>
+    {{if .ParseError}}<div class="card mb-2 border-red-300 bg-red-50 p-3 text-sm text-red-800">{{.ParseError}}</div>{{end}}
+    <div class="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+      {{range .Jobs}}
+      <div class="card flex flex-col p-4 transition hover:shadow-md">
+        <div class="flex items-start gap-2">
+          <div class="min-w-0">
+            <button class="truncate text-left font-semibold hover:text-prom" hx-get="/jobs/edit?f={{.File}}&i={{.Index}}" hx-target="#panel">{{.Name}}</button>
+            <div class="mt-0.5 text-xs text-slate-500">{{.Scheme}}://…{{.Path}} · alle {{.Interval}}</div>
+          </div>
+          <div class="ml-auto flex shrink-0 gap-1">
+            <button class="icon-btn" title="Bearbeiten" hx-get="/jobs/edit?f={{.File}}&i={{.Index}}" hx-target="#panel">✎</button>
+            <button class="icon-btn" title="Duplizieren" hx-get="/jobs/edit?f={{.File}}&i={{.Index}}&dup=1" hx-target="#panel">⧉</button>
+            <button class="icon-btn hover:text-red-600" title="Löschen" hx-post="/jobs/delete?f={{.File}}&i={{.Index}}" hx-target="body" hx-confirm="Job „{{.Name}}“ wirklich löschen?">🗑</button>
+          </div>
+        </div>
+        <div class="mt-3 flex flex-wrap gap-1.5 text-xs">
+          {{if .StaticCount}}<span class="badge bg-emerald-50 text-emerald-700">{{.StaticCount}} statische Targets</span>{{end}}
+          {{range .SD}}<span class="badge bg-violet-50 text-violet-700">{{.}} SD</span>{{end}}
+          {{if .Auth}}<span class="badge bg-slate-100">🔒 Auth</span>{{end}}
+          {{if .Relabel}}<span class="badge bg-slate-100">{{.Relabel}} Relabel-Regeln</span>{{end}}
+        </div>
+        <div class="mt-2 flex flex-wrap gap-1">
+          {{range .Targets}}<code class="rounded bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-600">{{.}}</code>{{end}}
+          {{if gt .StaticCount 6}}<span class="text-[11px] text-slate-400">und weitere</span>{{end}}
+        </div>
       </div>
-      <div class="ml-auto flex shrink-0 gap-1">
-        <button class="icon-btn" title="Bearbeiten" hx-get="/jobs/edit?i={{.Index}}" hx-target="#panel">✎</button>
-        <button class="icon-btn" title="Duplizieren" hx-get="/jobs/edit?i={{.Index}}&dup=1" hx-target="#panel">⧉</button>
-        <button class="icon-btn hover:text-red-600" title="Löschen" hx-post="/jobs/delete?i={{.Index}}" hx-target="body" hx-confirm="Job „{{.Name}}“ wirklich löschen?">🗑</button>
-      </div>
+      {{end}}
     </div>
-    <div class="mt-3 flex flex-wrap gap-1.5 text-xs">
-      {{if .StaticCount}}<span class="badge bg-emerald-50 text-emerald-700">{{.StaticCount}} statische Targets</span>{{end}}
-      {{range .SD}}<span class="badge bg-violet-50 text-violet-700">{{.}} SD</span>{{end}}
-      {{if .Auth}}<span class="badge bg-slate-100">🔒 Auth</span>{{end}}
-      {{if .Relabel}}<span class="badge bg-slate-100">{{.Relabel}} Relabel-Regeln</span>{{end}}
-    </div>
-    <div class="mt-2 flex flex-wrap gap-1">
-      {{range .Targets}}<code class="rounded bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-600">{{.}}</code>{{end}}
-      {{if gt .StaticCount 6}}<span class="text-[11px] text-slate-400">und weitere</span>{{end}}
-    </div>
-  </div>
+    <button type="button" class="btn-ghost mt-1 text-xs" hx-get="/jobs/edit?i=-1&f={{.File}}" hx-target="#panel">+ Job in {{base .File}}</button>
+  </details>
   {{else}}
-  <p class="py-10 text-center text-slate-400 lg:col-span-2">Keine Jobs gefunden.</p>
+  <p class="py-10 text-center text-slate-400">Keine Jobs gefunden.</p>
   {{end}}
 </div>
 {{end}}{{end}}
@@ -46,6 +64,7 @@
 <div class="fixed inset-0 z-40 flex justify-end bg-slate-900/40" onmousedown="if (event.target === this) closePanel()">
   <form class="flex h-full w-full max-w-3xl flex-col bg-white shadow-xl" hx-post="/jobs/save" hx-target="body">
     <input type="hidden" name="index" value="{{.Index}}">
+    <input type="hidden" name="orig_file" value="{{.OrigFile}}">
     <div class="flex items-center gap-3 border-b border-slate-200 px-5 py-3">
       <h2 class="font-semibold">{{if lt .Index 0}}Neuer Scrape-Job{{else}}Job: {{.JobName}}{{end}}</h2>
       {{template "panel_close"}}
@@ -56,7 +75,20 @@
       <details open class="group space-y-4">
         <summary class="section-title">Allgemein</summary>
         <div class="space-y-4 pt-3">
-          <div><label class="label">job_name *</label><input class="input font-mono" name="job_name" value="{{.JobName}}" placeholder="node-exporter" required></div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div><label class="label">job_name *</label><input class="input font-mono" name="job_name" value="{{.JobName}}" placeholder="node-exporter" required></div>
+            <div><label class="label">Datei</label>
+              <select class="input font-mono text-sm" name="file" onchange="document.getElementById('new-file').hidden = this.value !== '__new__'">
+                {{$f := .File}}{{range .Files}}<option value="{{.}}" {{if eq . $f}}selected{{end}}>{{.}}</option>{{end}}
+                <option value="__new__" {{if eq .File "__new__"}}selected{{end}}>+ Neue Datei…</option>
+              </select>
+              <div id="new-file" class="mt-2" {{if ne .File "__new__"}}hidden{{end}}>
+                <input class="input font-mono text-sm" name="new_file" value="{{.NewFile}}" placeholder="{{.ScrapeDir}}/name.yml">
+                <p class="mt-1 text-xs text-slate-500">Nur Dateiname = Ablage in <code>{{.ScrapeDir}}/</code>. Wird bei Bedarf in <code>scrape_config_files</code> eingetragen.</p>
+              </div>
+              {{if ge .Index 0}}<p class="mt-1 text-xs text-slate-400">Andere Datei wählen = Job verschieben.</p>{{end}}
+            </div>
+          </div>
           <div class="grid gap-4 sm:grid-cols-3">
             <div><label class="label">scrape_interval</label><input class="input" name="scrape_interval" value="{{.ScrapeInterval}}" placeholder="{{or .GlobalInterval "1m"}} (global)"></div>
             <div><label class="label">scrape_timeout</label><input class="input" name="scrape_timeout" value="{{.ScrapeTimeout}}" placeholder="{{or .GlobalTimeout "10s"}} (global)"></div>
@@ -86,7 +118,7 @@
           <div class="flex items-center"><h3 class="text-sm font-semibold">Statische Targets</h3>
             <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=static" hx-target="#static-rows" hx-swap="beforeend">+ Target-Gruppe</button></div>
           <div id="static-rows" class="space-y-3">{{range .Static}}{{template "row_static" .}}{{end}}</div>
-          <div class="flex items-center pt-2"><h3 class="text-sm font-semibold">Datei-basierte Targets (file_sd_configs)</h3>
+          <div class="flex items-center pt-2"><h3 class="text-sm font-semibold">Datei-basierte Targets (file_sd_configs)</h3><span class="ml-2 text-xs text-slate-400">relative Pfade gelten ab der Datei des Jobs</span>
             <button type="button" class="btn-ghost ml-auto text-xs" hx-get="/jobs/row?kind=filesd" hx-target="#filesd-rows" hx-swap="beforeend">+ Datei</button></div>
           <div id="filesd-rows" class="space-y-3">{{range .FileSD}}{{template "row_filesd" .}}{{end}}</div>
           <p class="text-xs text-slate-500">Andere Service-Discovery-Typen (Kubernetes, Consul, DNS, …) unter „Weitere Parameter“.</p>
