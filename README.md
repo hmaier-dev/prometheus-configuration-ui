@@ -12,7 +12,7 @@ Targets (file_sd) und globale Einstellungen**. Datenbasis ist immer das Git-Repo
 |---|---|
 | **Scrape-Jobs** | Jobs aus der `prometheus.yml` **und** aus allen Dateien von `scrape_config_files` (z.B. `scrape/*.yml`), nach Datei gruppiert und filterbar. Anlegen (auch in neuer Datei), duplizieren, zwischen Dateien verschieben, löschen. Formular für Intervall, Timeout, Pfad, Scheme, `honor_labels`, Params, statische Targets mit Labels, `file_sd_configs`, Basic Auth / Bearer, TLS, `relabel_configs` / `metric_relabel_configs`. Alles andere (Kubernetes-/Consul-/DNS-SD, oauth2, Limits …) als YAML-Feld mit Vorlagen. |
 | **Alerts & Regeln** | Regeldateien aus `rule_files` (auch Globs), Gruppen, Alerts und Recording Rules. Severity per Klick, Labels, Annotations (mehrzeilig, Templates), neue Regeldatei inkl. Eintrag in `rule_files`. |
-| **Targets** | file_sd-Dateien (YAML/JSON) bearbeiten, Übersicht aller statischen Targets. |
+| **Targets** | file_sd-Dateien (YAML/JSON) bearbeiten, Übersicht aller statischen Targets. Im Job: beliebig viele Target-Dateien eintragen (fehlende werden angelegt) oder die statischen Targets per Klick in eine Target-Datei auslagern. |
 | **Global & Weiteres** | `global` (Intervalle, `external_labels`), `rule_files`, sowie `alerting`, `remote_write`, `storage` usw. als YAML-Blöcke. |
 | **YAML-Dateien** | Experten-Modus: jede Datei als Text bearbeiten. Eingebundene Dateien oben, alle weiteren YAML/JSON-Dateien des Repos darunter. |
 | **Änderungen** | Diff aller eigenen Änderungen, Prüfung mit `promtool`, Commit & Push **oder** Pull Request in Gitea. |
@@ -23,8 +23,9 @@ Targets (file_sd) und globale Einstellungen**. Datenbasis ist immer das Git-Repo
 
 ### Wer steht im Commit?
 
-* **Author** = der per OIDC angemeldete Benutzer (Name + E-Mail aus dem ID-Token).
+* **Author** = mit Login (`AUTH_MODE=oidc`) der angemeldete Benutzer (Name + E-Mail aus dem ID-Token).
   Gitea ordnet den Commit über die E-Mail dem Benutzerkonto zu (Avatar, Profil-Link).
+  Ohne Login (Standard) steht hier immer `DEV_USER_NAME` / `DEV_USER_EMAIL`.
 * **Committer** = der Service-Account (`GIT_BOT_NAME` / `GIT_BOT_EMAIL`), dessen Token pusht.
 * Im Commit steht zusätzlich der Trailer `Changed-Via: Prometheus Config UI`.
 
@@ -63,7 +64,13 @@ bbf06d6  Author: erika <erika@example.com>   Committer: Prometheus Config UI
 * Als dieser Benutzer: *Einstellungen → Anwendungen → Token generieren*, Berechtigung
   **repository: Read and Write**. Das ist `GIT_TOKEN`.
 
-### 2. OAuth2-Anwendung (für den Login, Gitea ist OIDC-Provider)
+### 2. Optional: Login per OIDC
+
+Standardmäßig ist der Login **aus** (`AUTH_MODE=none`). Dann kann jeder, der die UI erreicht,
+committen, und alle Commits laufen unter `DEV_USER_NAME` / `DEV_USER_EMAIL`. Das passt für ein
+internes Netz. Soll im Commit stehen, **wer** etwas geändert hat, den Login einschalten:
+`AUTH_MODE=oidc` plus OAuth2-Anwendung (Gitea ist OIDC-Provider):
+
 
 * *Site-Administration → Integrationen → Anwendungen* (oder in den Org-/User-Einstellungen):
   neue OAuth2-Anwendung, **Redirect URI** `https://<promgui-host>/auth/callback`, „Vertraulicher Client“.
@@ -79,7 +86,7 @@ Wer schon einen **oauth2-proxy** davor hat: `AUTH_MODE=proxy`, dann werden die H
 ### 3. Starten
 
 Die komplette Konfiguration steht in der `compose.yml` unter `environment:`. Werte eintragen
-(mindestens `BASE_URL`, `OIDC_*`, `GIT_REPO_URL`, `GIT_TOKEN`, `PROM_CONFIG_PATH`), dann:
+(mindestens `GIT_REPO_URL`, `GIT_TOKEN`, `PROM_CONFIG_PATH`; mit Login zusätzlich `BASE_URL` und `OIDC_*`), dann:
 
 ```bash
 docker compose up -d --build
@@ -127,7 +134,7 @@ Bearbeiten und Committen darf jeder angemeldete Benutzer. Die Seite **Git-Anbind
 * Sonst ist Admin, wessen Benutzername/E-Mail in `ADMIN_USERS` steht oder wer eine Gruppe aus `ADMIN_GROUPS` hat.
 * Ist man kein Admin, zeigt die Seite an, was konfiguriert ist und welche Benutzerdaten und Gruppen
   vom Login angekommen sind. Das Container-Log enthält bei jedem Login dieselbe Information (`msg=Login`).
-* Mit `AUTH_MODE=none` ist man immer Admin.
+* Mit `AUTH_MODE=none` (Standard) ist jeder Admin.
 
 ![Kein Admin](docs/settings-noadmin.png)
 
@@ -167,7 +174,8 @@ Dateien eindeutig sein. Das prüft die UI beim Speichern und noch einmal vor dem
 | Variable | Default | Bedeutung |
 |---|---|---|
 | `BASE_URL` | `http://localhost:8080` | Öffentliche URL (OIDC-Redirect, Secure-Cookies bei https) |
-| `AUTH_MODE` | `oidc` | `oidc`, `proxy` oder `none` (nur Test!) |
+| `AUTH_MODE` | `none` | `none` (kein Login), `oidc` oder `proxy` |
+| `DEV_USER_NAME`, `DEV_USER_EMAIL` | `Prometheus Config UI` | Commit-Autor bei `AUTH_MODE=none` |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | OIDC-Provider |
 | `OIDC_SCOPES` | `openid,profile,email,groups` | |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mit Gruppen |

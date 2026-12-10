@@ -224,9 +224,9 @@ func (s *Server) jobRow(w http.ResponseWriter, r *http.Request) {
 	id := newID()
 	switch r.FormValue("kind") {
 	case "static":
-		s.fragment(w, "row_static", TargetGroupForm{ID: id})
+		s.fragment(w, "row_static", TargetGroupForm{ID: id, New: true})
 	case "filesd":
-		s.fragment(w, "row_filesd", FileSDForm{ID: id})
+		s.fragment(w, "row_filesd", FileSDForm{ID: id, New: true})
 	case "relabel", "mrelabel":
 		s.fragment(w, "row_relabel", relabelRow{Prefix: r.FormValue("kind"), R: RelabelForm{ID: id, Action: "replace"}, Actions: relabelActions})
 	default:
@@ -577,6 +577,7 @@ type SDView struct {
 }
 
 type TargetsData struct {
+	Open  string // file whose editor opens on load
 	Files []SDView
 	Jobs  []JobRow
 }
@@ -588,6 +589,9 @@ func (s *Server) renderTargets(w http.ResponseWriter, r *http.Request, flash str
 	p := s.newPage(r, "targets", "Targets")
 	p.Flash = flash
 	d := &TargetsData{}
+	if o, err := safeRepoPath(r.URL.Query().Get("open")); err == nil {
+		d.Open = o
+	}
 	st := s.settings.Get()
 	sd := s.resolveFiles(u.Sub).SD
 	jobs, _ := s.loadJobs(u.Sub)
