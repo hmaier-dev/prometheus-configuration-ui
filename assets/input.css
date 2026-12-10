@@ -13,6 +13,9 @@
   .card { @apply rounded-lg border border-slate-200 bg-white shadow-sm; }
   .badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium; }
   .nav-item { @apply flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900; }
+  .section-title { @apply cursor-pointer select-none border-b border-slate-200 pb-1 text-sm font-semibold text-slate-700 hover:text-prom; }
   .nav-active { @apply bg-orange-50 font-medium text-prom hover:bg-orange-50; }
 }
 [x-cloak] { display: none !important; }
+/* while a form is being sent (htmx sets .htmx-request), block double submits */
+form.htmx-request button { pointer-events: none; opacity: .5; }

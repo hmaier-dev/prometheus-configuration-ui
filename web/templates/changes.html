@@ -1,0 +1,57 @@
+{{define "changes"}}{{with .Data}}
+<div class="mb-4 flex items-center gap-3">
+  <h1 class="text-xl font-semibold">Deine Änderungen</h1>
+  <span class="text-sm text-slate-500">Noch nicht im Git – nur für dich sichtbar.</span>
+  {{if .Entries}}<button class="btn ml-auto text-red-600" hx-post="/changes/discard" hx-target="body" hx-confirm="ALLE Änderungen verwerfen?">Alle verwerfen</button>{{end}}
+</div>
+
+{{with .Result}}
+<div class="card mb-4 border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900">
+  {{if .PRURL}}✅ Pull Request erstellt: <a class="font-medium underline" href="{{.PRURL}}" target="_blank">{{.PRURL}}</a>
+  {{else}}✅ Commit {{if .URL}}<a class="font-mono underline" href="{{.URL}}" target="_blank">{{short .SHA}}</a>{{else}}<span class="font-mono">{{short .SHA}}</span>{{end}} wurde auf <b>{{.Branch}}</b> gepusht.{{end}}
+</div>
+{{end}}
+
+{{if not .Entries}}{{if not .Result}}<p class="card p-8 text-center text-slate-400">Keine offenen Änderungen. 🎉</p>{{end}}
+{{else}}
+<div class="grid gap-4 xl:grid-cols-[1fr_380px]">
+  <div class="space-y-3">
+    {{range .Entries}}
+    <div class="card overflow-hidden">
+      <div class="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2">
+        <span class="font-mono text-sm font-semibold">{{.Path}}</span>
+        {{if .New}}<span class="badge bg-sky-100 text-sky-700">neu</span>{{end}}
+        {{if .UpstreamChanged}}<span class="badge bg-red-100 text-red-700" title="Die Datei wurde im Git geändert, nachdem du angefangen hast">⚠ Konflikt: im Git geändert</span>{{end}}
+        <button class="btn-ghost ml-auto text-xs" hx-post="/changes/discard?file={{q .Path}}" hx-target="body" hx-confirm="Änderungen an {{.Path}} verwerfen?">Verwerfen</button>
+      </div>
+      <pre class="max-h-[60vh] overflow-auto py-1 text-xs leading-5">{{range .Diff}}<div class="px-4 font-mono {{.Class}}">{{if .Text}}{{.Text}}{{else}} {{end}}</div>{{end}}</pre>
+    </div>
+    {{end}}
+  </div>
+  <div class="space-y-4">
+    <form class="card space-y-3 p-4 xl:sticky xl:top-20" hx-post="/changes/commit" hx-target="body">
+      <h2 class="font-semibold">Committen</h2>
+      <div class="rounded bg-slate-50 p-2 text-xs text-slate-600">
+        <div>Autor: <b>{{$.User.Name}}</b> &lt;{{or $.User.Email "–"}}&gt;</div>
+        <div>Ziel: <b>{{if eq $.Settings.CommitMode "pr"}}Pull Request gegen {{$.Settings.Branch}}{{else}}direkt auf {{$.Settings.Branch}}{{end}}</b></div>
+      </div>
+      <div><label class="label">Commit-Nachricht</label><textarea class="input" rows="{{rows .Message 5}}" name="message" required>{{.Message}}</textarea></div>
+      <div class="flex gap-2">
+        <button type="button" class="btn flex-1" hx-post="/changes/validate" hx-target="#validation">Prüfen</button>
+        <button type="submit" class="btn-primary flex-1">{{if eq $.Settings.CommitMode "pr"}}Pull Request erstellen{{else}}Commit & Push{{end}}</button>
+      </div>
+      <p class="text-[11px] text-slate-500">Vor jedem Commit wird automatisch mit <code>promtool</code> geprüft. Fehlerhafte Konfigurationen werden nicht committet.</p>
+    </form>
+    <div id="validation">{{with .Validation}}{{template "validation" .}}{{end}}</div>
+  </div>
+</div>
+{{end}}
+{{if and .Validation (not .Entries)}}<div class="mt-4">{{template "validation" .Validation}}</div>{{end}}
+{{end}}{{end}}
+
+{{define "validation"}}
+<div class="card p-4 {{if .OK}}border-emerald-300{{else}}border-red-300{{end}}">
+  <div class="mb-2 font-semibold {{if .OK}}text-emerald-700{{else}}text-red-700{{end}}">{{if .OK}}✔ Konfiguration gültig{{else}}✖ Fehler gefunden{{end}}</div>
+  <pre class="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-slate-900 p-3 text-[11px] text-slate-100">{{.Output}}</pre>
+</div>
+{{end}}

@@ -1,0 +1,29 @@
+{{define "history"}}{{with .Data}}
+<div class="mb-4 flex flex-wrap items-center gap-3">
+  <h1 class="text-xl font-semibold">Historie</h1>
+  <form class="ml-auto" hx-get="/history" hx-trigger="change" hx-target="body" hx-push-url="true">
+    <select class="input w-72" name="file">
+      <option value="">Alle Dateien</option>
+      {{range .Files}}<option value="{{.}}" {{if eq . $.Data.File}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </form>
+</div>
+{{if .Error}}<div class="card mb-4 border-red-300 bg-red-50 p-3 text-sm text-red-800">{{.Error}}</div>{{end}}
+<div class="card overflow-hidden">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs text-slate-500"><tr>
+      <th class="px-4 py-2">Commit</th><th class="py-2">Änderung</th><th class="py-2">Autor</th><th class="py-2 pr-4">Datum</th></tr></thead>
+    <tbody>
+      {{range .Commits}}
+      <tr class="border-t border-slate-100">
+        <td class="px-4 py-2 font-mono text-xs">{{if .URL}}<a href="{{.URL}}" target="_blank" class="text-prom hover:underline">{{short .SHA}}</a>{{else}}{{short .SHA}}{{end}}</td>
+        <td class="py-2">{{.Subject}}</td>
+        <td class="py-2"><div>{{.AuthorName}}</div>
+          <div class="text-xs text-slate-400">{{.AuthorEmail}}{{if ne .CommitterName .AuthorName}} · via {{.CommitterName}}{{end}}</div></td>
+        <td class="whitespace-nowrap py-2 pr-4 text-xs text-slate-500">{{fmtTime .Date}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}{{end}}

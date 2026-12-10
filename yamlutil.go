@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The UI works with JSON. To keep comments, key order and formatting of the
+// Edits from the UI are merged into the YAML files. To keep comments, key order and formatting of the
 // YAML files as intact as possible, edits are merged node-by-node into the
 // existing YAML document instead of re-serialising the whole file.
 
@@ -310,6 +311,17 @@ func restoreBlankLines(oldText, newText []byte) []byte {
 		case 'r':
 			// keep leading/trailing blank lines of the replaced block
 			old := a[op.I1:op.I2]
+			if strings.TrimSpace(strings.Join(old, "")) == "" {
+				// only blank lines were "replaced": new lines extend the block
+				// above, the blank line keeps separating it from the next one
+				for _, l := range b[op.J1:op.J2] {
+					out.WriteString(l)
+				}
+				for _, l := range old {
+					out.WriteString(l)
+				}
+				continue
+			}
 			lead, trail := 0, 0
 			for lead < len(old) && strings.TrimSpace(old[lead]) == "" {
 				lead++
@@ -335,4 +347,240 @@ func restoreBlankLines(oldText, newText []byte) []byte {
 		}
 	}
 	return []byte(out.String())
+}
+
+// ---- node builders / readers used by the server-side forms ----
+
+func scalarNode(v string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
+}
+
+func typedScalar(v, tag string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: v}
+}
+
+func nullNode() *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"} }
+
+func seqNode(items ...*yaml.Node) *yaml.Node {
+	return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: items}
+}
+
+func strSeq(vals []string) *yaml.Node {
+	n := seqNode()
+	for _, v := range vals {
+		n.Content = append(n.Content, scalarNode(v))
+	}
+	return n
+}
+
+func mapNode() *yaml.Node { return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"} }
+
+func isEmptyNode(n *yaml.Node) bool {
+	if n == nil || isNull(n) {
+		return true
+	}
+	switch n.Kind {
+	case yaml.MappingNode, yaml.SequenceNode:
+		return len(n.Content) == 0
+	case yaml.ScalarNode:
+		return n.Value == "" && n.ShortTag() == "!!str"
+	}
+	return false
+}
+
+// put appends key: v to mapping m unless v is empty.
+func put(m *yaml.Node, key string, v *yaml.Node) {
+	if !isEmptyNode(v) {
+		m.Content = append(m.Content, scalarNode(key), v)
+	}
+}
+
+func putStr(m *yaml.Node, key, v string) {
+	if v = strings.TrimSpace(v); v != "" {
+		put(m, key, scalarNode(v))
+	}
+}
+
+// mapKeys returns the keys of a mapping in document order.
+func mapKeys(m *yaml.Node) []string {
+	var out []string
+	if m != nil && m.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			out = append(out, m.Content[i].Value)
+		}
+	}
+	return out
+}
+
+// mapStr returns the scalar value of m[key] or "".
+func mapStr(m *yaml.Node, key string) string {
+	if v := mapGet(m, key); v != nil && v.Kind == yaml.ScalarNode && !isNull(v) {
+		return v.Value
+	}
+	return ""
+}
+
+// mapList returns m[key] as list of strings (a single scalar becomes a one-element list).
+func mapList(m *yaml.Node, key string) []string {
+	v := mapGet(m, key)
+	if v == nil {
+		return nil
+	}
+	if v.Kind == yaml.ScalarNode && !isNull(v) {
+		return []string{v.Value}
+	}
+	var out []string
+	if v.Kind == yaml.SequenceNode {
+		for _, c := range v.Content {
+			out = append(out, c.Value)
+		}
+	}
+	return out
+}
+
+// subMap returns a mapping with all pairs of m whose key is not in skip.
+func subMap(m *yaml.Node, skip ...string) *yaml.Node {
+	out := mapNode()
+	if m == nil || m.Kind != yaml.MappingNode {
+		return out
+	}
+	skipSet := map[string]bool{}
+	for _, k := range skip {
+		skipSet[k] = true
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if !skipSet[m.Content[i].Value] {
+			out.Content = append(out.Content, m.Content[i], m.Content[i+1])
+		}
+	}
+	return out
+}
+
+// nodeYAML renders a node as YAML text ("" for an empty node).
+func nodeYAML(n *yaml.Node) string {
+	if isEmptyNode(n) {
+		return ""
+	}
+	b, err := encodeYAML(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{n}})
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// parseYAMLValue parses user-typed YAML into a node (comments included).
+// An empty text yields nil.
+func parseYAMLValue(text string) (*yaml.Node, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 {
+		return nil, nil
+	}
+	n := doc.Content[0]
+	// keep the user's comments: a head comment on the document belongs to the value
+	if doc.HeadComment != "" && n.HeadComment == "" {
+		n.HeadComment = doc.HeadComment
+	}
+	return n, nil
+}
+
+// parseYAMLMapping is parseYAMLValue but requires a mapping.
+func parseYAMLMapping(text, what string) (*yaml.Node, error) {
+	n, err := parseYAMLValue(text)
+	if err != nil {
+		return nil, fmt.Errorf("YAML-Fehler in %q: %w", what, err)
+	}
+	if n == nil {
+		return mapNode(), nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%q muss aus \"schlüssel: wert\"-Zeilen bestehen", what)
+	}
+	return n, nil
+}
+
+// kvText renders a flat mapping as "key=value" lines.
+func kvText(m *yaml.Node, skip ...string) string {
+	var b strings.Builder
+	sm := subMap(m, skip...)
+	for i := 0; i+1 < len(sm.Content); i += 2 {
+		fmt.Fprintf(&b, "%s=%s\n", sm.Content[i].Value, sm.Content[i+1].Value)
+	}
+	return b.String()
+}
+
+// parseKV parses "key=value" (or "key: value") lines into a mapping.
+func parseKV(text, what string) (*yaml.Node, error) {
+	m := mapNode()
+	seen := map[string]bool{}
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			k, v, ok = strings.Cut(line, ":")
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" {
+			return nil, fmt.Errorf("%s, Zeile %d: erwartet „name=wert“, gefunden %q", what, i+1, line)
+		}
+		if seen[k] {
+			return nil, fmt.Errorf("%s: %q ist doppelt", what, k)
+		}
+		seen[k] = true
+		m.Content = append(m.Content, scalarNode(k), scalarNode(strings.Trim(v, `"'`)))
+	}
+	return m, nil
+}
+
+// splitItems splits on newlines and commas.
+func splitItems(text string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == ',' || r == '\r' }) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func unifiedDiff(name, a, b string) []DiffLine {
+	text, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
+		A: difflib.SplitLines(a), B: difflib.SplitLines(b),
+		FromFile: "a/" + name, ToFile: "b/" + name, Context: 3,
+	})
+	var out []DiffLine
+	for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		c := "text-slate-600"
+		switch {
+		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"):
+			c = "text-slate-400"
+		case strings.HasPrefix(l, "+"):
+			c = "bg-emerald-50 text-emerald-800"
+		case strings.HasPrefix(l, "-"):
+			c = "bg-rose-50 text-rose-800"
+		case strings.HasPrefix(l, "@@"):
+			c = "bg-sky-50 text-sky-700"
+		}
+		out = append(out, DiffLine{Text: l, Class: c})
+	}
+	return out
+}
+
+// mapReplace sets m[key] = val, replacing the old value (keeps the key's position).
+func mapReplace(m *yaml.Node, key string, val *yaml.Node) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			m.Content[i+1] = val
+			return
+		}
+	}
+	m.Content = append(m.Content, scalarNode(key), val)
 }

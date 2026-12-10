@@ -1,0 +1,128 @@
+{{define "rules"}}{{with .Data}}
+<div class="mb-4 flex flex-wrap items-center gap-3">
+  <h1 class="text-xl font-semibold">Alerts & Regeln</h1>
+  <span class="text-sm text-slate-500">{{.Alerts}} Alerts · {{.Records}} Recording Rules</span>
+  <div class="ml-auto flex gap-2">
+    <input class="input w-56" type="search" name="q" value="{{.Query}}" placeholder="Suchen…"
+           hx-get="/rules" hx-trigger="input changed delay:300ms, search" hx-target="#rulelist" hx-select="#rulelist" hx-swap="outerHTML" hx-push-url="true">
+    <button class="btn-primary" hx-post="/rules/file" hx-target="body"
+            hx-prompt="Name der neuen Regeldatei, relativ zur prometheus.yml (z.B. rules/web-alerts.yml):">+ Neue Regeldatei</button>
+  </div>
+</div>
+<div id="rulelist">
+{{if not .Files}}<p class="card p-6 text-center text-slate-500">In <code>{{.ConfigPath}}</code> sind keine <code>rule_files</code> eingetragen. Lege eine neue Regeldatei an.</p>{{end}}
+{{range .Files}}{{$file := .Path}}
+<div class="mb-6">
+  <div class="mb-2 flex items-center gap-2">
+    <h2 class="font-mono text-sm font-semibold">{{.Path}}</h2>
+    {{if $.IsDraft .Path}}<span class="badge bg-amber-100 text-amber-800">geändert</span>{{end}}
+    {{if not .Exists}}<span class="badge bg-red-100 text-red-700">Datei fehlt</span>{{end}}
+    {{if .Exists}}<button class="btn-ghost ml-auto text-xs" hx-get="/rules/group?file={{q .Path}}&g=-1" hx-target="#panel">+ Gruppe</button>{{end}}
+  </div>
+  {{if .ParseError}}<div class="card border-red-300 bg-red-50 p-3 text-sm text-red-800">{{.ParseError}}</div>{{end}}
+  {{range .Groups}}{{$g := .Index}}
+  <div class="card mb-3 overflow-hidden">
+    <div class="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2">
+      <span class="font-medium">{{.Name}}</span>
+      {{if .Interval}}<span class="text-xs text-slate-500">Intervall {{.Interval}}</span>{{end}}
+      <div class="ml-auto flex gap-1">
+        <button class="btn-ghost text-xs" hx-get="/rules/edit?file={{q $file}}&g={{$g}}&i=-1" hx-target="#panel">+ Regel</button>
+        <button class="icon-btn" title="Gruppe bearbeiten" hx-get="/rules/group?file={{q $file}}&g={{$g}}" hx-target="#panel">✎</button>
+        <button class="icon-btn hover:text-red-600" title="Gruppe löschen" hx-post="/rules/group/delete?file={{q $file}}&g={{$g}}" hx-target="body"
+                hx-confirm="Gruppe „{{.Name}}“ mit {{.Total}} Regeln löschen?">🗑</button>
+      </div>
+    </div>
+    <table class="w-full text-sm"><tbody>
+      {{range .Rules}}
+      <tr class="group border-b border-slate-100 last:border-0 hover:bg-orange-50/40">
+        <td class="w-8 py-2 pl-4" title="{{if .Alert}}Alert{{else}}Recording Rule{{end}}">{{if .Alert}}🔔{{else}}📈{{end}}</td>
+        <td class="py-2 pr-3">
+          <button class="font-medium hover:text-prom" hx-get="/rules/edit?file={{q $file}}&g={{$g}}&i={{.Index}}" hx-target="#panel">{{.Name}}</button>
+          <div class="max-w-2xl truncate font-mono text-xs text-slate-500">{{.Expr}}</div>
+        </td>
+        <td class="w-24 text-xs text-slate-500">{{if .For}}für {{.For}}{{end}}</td>
+        <td class="w-24">{{if .Severity}}<span class="badge {{sevClass .Severity}}">{{.Severity}}</span>{{end}}</td>
+        <td class="w-28 pr-3 text-right opacity-60 group-hover:opacity-100">
+          <button class="icon-btn" title="Bearbeiten" hx-get="/rules/edit?file={{q $file}}&g={{$g}}&i={{.Index}}" hx-target="#panel">✎</button>
+          <button class="icon-btn" title="Duplizieren" hx-get="/rules/edit?file={{q $file}}&g={{$g}}&i={{.Index}}&dup=1" hx-target="#panel">⧉</button>
+          <button class="icon-btn hover:text-red-600" title="Löschen" hx-post="/rules/delete?file={{q $file}}&g={{$g}}&i={{.Index}}" hx-target="body"
+                  hx-confirm="Regel „{{.Name}}“ wirklich löschen?">🗑</button>
+        </td>
+      </tr>
+      {{else}}
+      <tr><td colspan="5" class="px-4 py-3 text-center text-xs text-slate-400">{{if .Total}}Keine Treffer.{{else}}Noch keine Regeln in dieser Gruppe.{{end}}</td></tr>
+      {{end}}
+    </tbody></table>
+  </div>
+  {{else}}{{if .Exists}}<p class="card p-4 text-center text-sm text-slate-400">Leere Datei – lege eine Gruppe an.</p>{{end}}{{end}}
+</div>
+{{end}}
+</div>
+{{end}}{{end}}
+
+{{define "rule_edit"}}
+<div class="fixed inset-0 z-40 flex justify-end bg-slate-900/40" onmousedown="if (event.target === this) closePanel()">
+  <form class="flex h-full w-full max-w-3xl flex-col bg-white shadow-xl" hx-post="/rules/save" hx-target="body">
+    <input type="hidden" name="file" value="{{.File}}"><input type="hidden" name="group" value="{{.Group}}"><input type="hidden" name="index" value="{{.Index}}">
+    <div class="flex items-center gap-3 border-b border-slate-200 px-5 py-3">
+      <h2 class="font-semibold">{{if lt .Index 0}}Neue Regel{{else}}Regel bearbeiten{{end}} · {{.GroupName}}</h2>
+      {{template "panel_close"}}
+    </div>
+    <div class="flex-1 space-y-4 overflow-y-auto p-5">
+      {{template "form_error" .Error}}
+      <div class="flex gap-4 text-sm">
+        <label class="flex items-center gap-2 rounded-md border px-3 py-1.5 has-[:checked]:border-prom has-[:checked]:bg-orange-50"><input type="radio" name="kind" value="alert" {{if ne .Kind "record"}}checked{{end}}> 🔔 Alert</label>
+        <label class="flex items-center gap-2 rounded-md border px-3 py-1.5 has-[:checked]:border-prom has-[:checked]:bg-orange-50"><input type="radio" name="kind" value="record" {{if eq .Kind "record"}}checked{{end}}> 📈 Recording Rule</label>
+      </div>
+      <div><label class="label">Name * <span class="font-normal text-slate-400">– Alert-Name (z.B. HighCPUUsage) bzw. neue Metrik (z.B. job:http_requests:rate5m)</span></label>
+        <input class="input font-mono" name="name" value="{{.Name}}" required></div>
+      <div><label class="label">PromQL-Ausdruck (expr) *</label>
+        <textarea class="input code" rows="{{rows .Expr 4}}" name="expr" spellcheck="false" required placeholder="up == 0">{{.Expr}}</textarea></div>
+      <fieldset class="space-y-4 rounded-md border border-slate-200 p-3">
+        <legend class="px-1 text-xs text-slate-500">nur für Alerts</legend>
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div><label class="label">for <span class="font-normal text-slate-400">(wie lange erfüllt)</span></label><input class="input" name="for" value="{{.For}}" placeholder="5m"></div>
+          <div><label class="label">keep_firing_for</label><input class="input" name="keep_firing_for" value="{{.KeepFiringFor}}" placeholder="0s"></div>
+          <div><label class="label">Severity</label>
+            <select class="input" name="severity">
+              {{$sev := .Severity}}
+              <option value="" {{if eq $sev ""}}selected{{end}}>– keine –</option>
+              {{range (list "critical" "warning" "info")}}<option {{if eq . $sev}}selected{{end}}>{{.}}</option>{{end}}
+              {{if and $sev (ne $sev "critical") (ne $sev "warning") (ne $sev "info")}}<option selected>{{$sev}}</option>{{end}}
+            </select></div>
+        </div>
+        <div><label class="label">summary</label><input class="input" name="summary" value="{{.Summary}}" placeholder="Instanz {{"{{"}} $labels.instance {{"}}"}} ist down"></div>
+        <div><label class="label">description <span class="font-normal text-slate-400">– Templates wie <code>{{"{{"}} $labels.instance {{"}}"}}</code> und <code>{{"{{"}} $value {{"}}"}}</code> möglich</span></label>
+          <textarea class="input" rows="{{rows .Description 3}}" name="description">{{.Description}}</textarea></div>
+        <div><label class="label">runbook_url</label><input class="input" name="runbook_url" value="{{.RunbookURL}}" placeholder="https://wiki.example.com/runbooks/..."></div>
+        <div><label class="label">Weitere Annotations <span class="font-normal text-slate-400">– eine Zeile pro Eintrag: name=wert</span></label>
+          <textarea class="input code" rows="{{rows .Annotations 2}}" name="annotations" placeholder="dashboard=https://grafana.example.com/d/abc">{{.Annotations}}</textarea></div>
+      </fieldset>
+      <div><label class="label">Weitere Labels <span class="font-normal text-slate-400">– eine Zeile pro Label: name=wert</span></label>
+        <textarea class="input code" rows="{{rows .Labels 2}}" name="labels" placeholder="team=infra">{{.Labels}}</textarea></div>
+      <details {{if .ExtraYAML}}open{{end}}><summary class="cursor-pointer text-sm text-slate-600">Weitere Parameter (YAML)</summary>
+        <textarea class="input code mt-2" rows="{{rows .ExtraYAML 3}}" name="extra_yaml">{{.ExtraYAML}}</textarea></details>
+    </div>
+    <div class="flex gap-2 border-t border-slate-200 px-5 py-3">
+      <button type="button" class="btn ml-auto" onclick="closePanel()">Abbrechen</button>
+      <button type="submit" class="btn-primary">Übernehmen</button>
+    </div>
+  </form>
+</div>
+{{end}}
+
+{{define "group_edit"}}
+<div class="fixed inset-0 z-40 grid place-items-center bg-slate-900/40" onmousedown="if (event.target === this) closePanel()">
+  <form class="card w-full max-w-md space-y-4 p-5" hx-post="/rules/group/save" hx-target="body">
+    <input type="hidden" name="file" value="{{.File}}"><input type="hidden" name="index" value="{{.Index}}">
+    <div class="flex items-center"><h2 class="font-semibold">{{if lt .Index 0}}Neue Regelgruppe{{else}}Gruppe bearbeiten{{end}}</h2>{{template "panel_close"}}</div>
+    {{template "form_error" .Error}}
+    <div><label class="label">Name *</label><input class="input" name="name" value="{{.Name}}" placeholder="node-alerts" required autofocus></div>
+    <div class="grid grid-cols-2 gap-4">
+      <div><label class="label">interval</label><input class="input" name="interval" value="{{.Interval}}" placeholder="global"></div>
+      <div><label class="label">limit</label><input class="input" type="number" name="limit" value="{{.Limit}}" placeholder="0"></div>
+    </div>
+    <div class="flex justify-end gap-2"><button type="button" class="btn" onclick="closePanel()">Abbrechen</button><button type="submit" class="btn-primary">Übernehmen</button></div>
+  </form>
+</div>
+{{end}}

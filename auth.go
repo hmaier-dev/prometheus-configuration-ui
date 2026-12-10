@@ -83,7 +83,7 @@ func NewAuth(cfg AppConfig) (*Auth, error) {
 }
 
 func (a *Auth) IsAdmin(u *User) bool {
-	if len(a.cfg.AdminUsers) == 0 && len(a.cfg.AdminGroups) == 0 {
+	if a.cfg.AuthMode == "none" || (len(a.cfg.AdminUsers) == 0 && len(a.cfg.AdminGroups) == 0) {
 		return true
 	}
 	if slices.Contains(a.cfg.AdminUsers, u.Username) || slices.Contains(a.cfg.AdminUsers, u.Email) {
@@ -160,8 +160,10 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		}
 		u := a.CurrentUser(r)
 		if u == nil {
-			if strings.HasPrefix(r.URL.Path, "/api/") {
-				writeErr(w, http.StatusUnauthorized, errors.New("nicht angemeldet"))
+			if r.Header.Get("HX-Request") == "true" {
+				// htmx cannot follow a redirect to the identity provider: reload the page instead
+				w.Header().Set("HX-Redirect", "/auth/login")
+				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			if a.cfg.AuthMode == "proxy" {
@@ -171,9 +173,10 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			http.Redirect(w, r, "/auth/login", http.StatusFound)
 			return
 		}
-		// simple CSRF protection: state-changing API calls must carry a custom header
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-PromGUI") != "1" {
-			writeErr(w, http.StatusForbidden, errors.New("CSRF-Header fehlt"))
+		// CSRF protection: state-changing requests must come from htmx. Browsers do not
+		// send custom headers cross-site without a CORS preflight, which we never allow.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("HX-Request") != "true" {
+			http.Error(w, "CSRF-Schutz: Anfrage ohne HX-Request-Header abgelehnt", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
@@ -302,7 +305,7 @@ func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		u.Groups = splitList(g)
 	}
 	a.setCookie(w, sessionCookie, a.sign(u), 12*3600)
-	log.Printf("login: %s <%s>", u.Name, u.Email)
+	log.Printf("login: %s (username=%q, email=%q, groups=%v, admin=%v)", u.Name, u.Username, u.Email, u.Groups, a.IsAdmin(&u))
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

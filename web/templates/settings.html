@@ -1,0 +1,73 @@
+{{define "settings"}}{{with .Data}}
+<div class="max-w-3xl space-y-4">
+  <h1 class="text-xl font-semibold">Git-Anbindung</h1>
+  <div class="card flex items-center gap-3 p-4 text-sm {{if and $.Repo.Ready (not $.Repo.LastError)}}border-emerald-300{{else}}border-amber-300{{end}}">
+    <span class="text-2xl">{{if and $.Repo.Ready (not $.Repo.LastError)}}🟢{{else}}🟠{{end}}</span>
+    <div>
+      <div class="font-medium">{{if $.Repo.Ready}}Verbunden – Stand {{short $.Repo.Head.SHA}} von {{$.Repo.Head.AuthorName}}{{else}}Nicht verbunden{{end}}</div>
+      {{if $.Repo.LastError}}<div class="text-xs text-red-700">{{$.Repo.LastError}}</div>{{end}}
+    </div>
+  </div>
+
+  {{if not $.IsAdmin}}
+  <div class="card space-y-2 border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+    <p class="font-semibold">Nur Administratoren können die Git-Anbindung ändern – du bist (noch) keiner.</p>
+    <p>Wer Admin ist, legen die Umgebungsvariablen <code>ADMIN_USERS</code> und <code>ADMIN_GROUPS</code> des Containers fest.
+       Sind beide leer, ist jeder angemeldete Benutzer Admin.</p>
+    <table class="text-xs">
+      <tr><td class="pr-3 font-medium">ADMIN_USERS</td><td class="font-mono">{{range $i, $v := .AdminUsers}}{{if $i}}, {{end}}{{$v}}{{else}}(leer){{end}}</td></tr>
+      <tr><td class="pr-3 font-medium">ADMIN_GROUPS</td><td class="font-mono">{{range $i, $v := .AdminGroups}}{{if $i}}, {{end}}{{$v}}{{else}}(leer){{end}}</td></tr>
+      <tr><td class="pr-3 pt-2 font-medium">Dein Benutzername</td><td class="pt-2 font-mono">{{or $.User.Username "–"}}</td></tr>
+      <tr><td class="pr-3 font-medium">Deine E-Mail</td><td class="font-mono">{{or $.User.Email "–"}}</td></tr>
+      <tr><td class="pr-3 align-top font-medium">Deine Gruppen</td><td class="font-mono">{{range $i, $v := $.User.Groups}}{{if $i}}, {{end}}{{$v}}{{else}}keine – der OIDC-Provider liefert keinen Gruppen-Claim (Scope „groups“ / <code>OIDC_GROUPS_CLAIM</code> prüfen){{end}}</td></tr>
+    </table>
+    <p class="text-xs">Lösung: deinen Benutzernamen oder deine E-Mail in <code>ADMIN_USERS</code> eintragen, eine deiner Gruppen in <code>ADMIN_GROUPS</code>
+       (bei Gitea z.B. <code>org</code> oder <code>org:team</code>), oder beide leer lassen. Danach Container neu starten und neu anmelden.</p>
+  </div>
+  {{end}}
+
+  <form class="card p-5" hx-post="/settings/save" hx-target="body">
+  <fieldset class="space-y-4" {{if not $.IsAdmin}}disabled{{end}}>
+    <div class="grid gap-4 sm:grid-cols-[1fr_180px]">
+      <div><label class="label">Repository-URL (HTTPS)</label><input class="input" name="repoUrl" value="{{.S.RepoURL}}" placeholder="https://gitea.example.com/monitoring/prometheus-config.git"></div>
+      <div><label class="label">Branch</label><input class="input" name="branch" value="{{.S.Branch}}" placeholder="main"></div>
+    </div>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div><label class="label">Benutzername (Service-Account)</label><input class="input" name="username" value="{{.S.Username}}" placeholder="promgui-bot"></div>
+      <div><label class="label">Access Token {{if $.Settings.Token}}<span class="font-normal text-slate-400">(gesetzt – leer lassen = unverändert)</span>{{end}}</label>
+        <input class="input" type="password" autocomplete="new-password" name="token" placeholder="Gitea Access Token (repository: Read and Write)"></div>
+    </div>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div><label class="label">Pfad der prometheus.yml im Repo</label><input class="input font-mono" name="configPath" value="{{.S.ConfigPath}}" placeholder="prometheus/prometheus.yml"></div>
+      <div><label class="label">Mount-Pfad im Prometheus-Container</label><input class="input font-mono" name="mountPath" value="{{.S.MountPath}}" placeholder="/etc/prometheus">
+        <p class="mt-1 text-[11px] text-slate-500">Damit absolute Pfade wie <code>/etc/prometheus/rules/*.yml</code> im Repo gefunden werden.</p></div>
+    </div>
+    <div>
+      <label class="label">Wie sollen Änderungen ins Repo?</label>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <label class="flex cursor-pointer gap-2 rounded-md border border-slate-200 p-3 text-sm has-[:checked]:border-prom has-[:checked]:bg-orange-50">
+          <input type="radio" name="commitMode" value="direct" {{if ne .S.CommitMode "pr"}}checked{{end}}><span><b>Direkt committen</b><br><span class="text-xs text-slate-500">Push direkt auf den Branch.</span></span></label>
+        <label class="flex cursor-pointer gap-2 rounded-md border border-slate-200 p-3 text-sm has-[:checked]:border-prom has-[:checked]:bg-orange-50">
+          <input type="radio" name="commitMode" value="pr" {{if eq .S.CommitMode "pr"}}checked{{end}}><span><b>Pull Request</b><br><span class="text-xs text-slate-500">Eigener Branch + PR in Gitea (Vier-Augen-Prinzip).</span></span></label>
+      </div>
+    </div>
+    <details class="text-sm">
+      <summary class="cursor-pointer text-slate-600">Erweitert</summary>
+      <div class="mt-3 grid gap-4 sm:grid-cols-3">
+        <div><label class="label">Gitea-URL (falls abweichend)</label><input class="input" name="giteaUrl" value="{{.S.GiteaURL}}" placeholder="automatisch aus Repo-URL"></div>
+        <div><label class="label">Committer-Name</label><input class="input" name="botName" value="{{.S.BotName}}"></div>
+        <div><label class="label">Committer-E-Mail</label><input class="input" name="botEmail" value="{{.S.BotEmail}}"></div>
+      </div>
+      <p class="mt-2 text-xs text-slate-500">Im Commit steht als <b>Autor</b> der angemeldete Benutzer (aus OIDC), als <b>Committer</b> dieser Service-Account.</p>
+    </details>
+    <div id="testresult"></div>
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn" hx-post="/settings/test" hx-target="#testresult">Verbindung testen</button>
+      <button type="submit" class="btn-primary">Speichern & synchronisieren</button>
+    </div>
+  </fieldset>
+  </form>
+</div>
+{{end}}{{end}}
+
+{{define "settings_test"}}<div class="rounded p-2 text-sm {{if .TestOK}}bg-emerald-50 text-emerald-800{{else}}bg-red-50 text-red-800{{end}}">{{.Test}}</div>{{end}}
