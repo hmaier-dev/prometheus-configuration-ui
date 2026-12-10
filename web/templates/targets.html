@@ -29,7 +29,7 @@
 <div class="card divide-y divide-slate-100">
   {{range .Jobs}}
   <div class="flex items-start gap-3 px-4 py-2">
-    <button class="w-48 shrink-0 truncate text-left text-sm font-medium hover:text-prom" hx-get="/jobs/edit?i={{.Index}}" hx-target="#panel">{{.Name}}</button>
+    <button class="w-48 shrink-0 truncate text-left text-sm font-medium hover:text-prom" hx-get="/jobs/edit?f={{.File}}&i={{.Index}}" hx-target="#panel">{{.Name}}</button>
     <div class="flex flex-wrap gap-1">{{range .Targets}}<code class="rounded bg-slate-50 px-1.5 py-0.5 text-[11px]">{{.}}</code>{{end}}</div>
   </div>
   {{else}}<p class="p-4 text-sm text-slate-400">Keine statischen Targets.</p>{{end}}

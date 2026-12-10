@@ -35,39 +35,68 @@ func (s *Server) effective(uid, p string) (content []byte, exists, fromDraft boo
 
 type fileRef struct {
 	Path    string `json:"path"`
-	Pattern string `json:"pattern"`
+	Pattern string `json:"pattern"` // as written in the config
+	Repo    string `json:"-"`       // pattern resolved to a repo path
 	Exists  bool   `json:"exists"`
 }
 
-func toRepoPattern(st Settings, p string) (string, bool) {
-	cfgDir := path.Dir(st.ConfigPath)
+// resolvedFiles are the files the Prometheus config references.
+type resolvedFiles struct {
+	Rules  []fileRef // rule_files
+	Scrape []fileRef // scrape_config_files
+	SD     []fileRef // file_sd_configs of all jobs
+	// entries of rule_files / scrape_config_files that match no repo file
+	Problems []string
+}
+
+// toRepoPattern maps a path from the config to a repo path. Relative paths
+// are relative to base (the directory of the file that contains them);
+// absolute paths must lie below the mount path of the repo in Prometheus.
+func toRepoPattern(st Settings, base, p string) (string, bool) {
 	if path.IsAbs(p) {
 		mp := strings.TrimSuffix(st.MountPath, "/")
 		if mp != "" && strings.HasPrefix(p, mp+"/") {
-			return path.Join(cfgDir, strings.TrimPrefix(p, mp+"/")), true
+			return path.Join(path.Dir(st.ConfigPath), strings.TrimPrefix(p, mp+"/")), true
 		}
 		return "", false
 	}
-	return path.Join(cfgDir, p), true
+	return path.Join(base, p), true
 }
 
 func hasMeta(p string) bool { return strings.ContainsAny(p, "*?[") }
 
-func (s *Server) resolveFiles(uid string) (rules, sd []fileRef) {
+type jobsDoc struct {
+	ScrapeConfigs []struct {
+		FileSD []struct {
+			Files []string `yaml:"files"`
+		} `yaml:"file_sd_configs"`
+	} `yaml:"scrape_configs"`
+}
+
+func (d jobsDoc) sdPatterns() []string {
+	var out []string
+	for _, sc := range d.ScrapeConfigs {
+		for _, f := range sc.FileSD {
+			out = append(out, f.Files...)
+		}
+	}
+	return out
+}
+
+func (s *Server) resolveFiles(uid string) resolvedFiles {
+	var res resolvedFiles
 	st := s.settings.Get()
 	content, ok, _, _ := s.effective(uid, st.ConfigPath)
 	if !ok {
-		return nil, nil
+		return res
 	}
 	var pc struct {
-		RuleFiles     []string `yaml:"rule_files"`
-		ScrapeConfigs []struct {
-			FileSD []struct {
-				Files []string `yaml:"files"`
-			} `yaml:"file_sd_configs"`
-		} `yaml:"scrape_configs"`
+		RuleFiles         []string `yaml:"rule_files"`
+		ScrapeConfigFiles []string `yaml:"scrape_config_files"`
 	}
 	_ = yaml.Unmarshal(content, &pc)
+	var main jobsDoc
+	_ = yaml.Unmarshal(content, &main)
 
 	all := map[string]bool{}
 	for _, f := range s.repo.ListFiles() {
@@ -76,18 +105,19 @@ func (s *Server) resolveFiles(uid string) (rules, sd []fileRef) {
 	for _, f := range s.drafts.Paths(uid) {
 		all[f] = true
 	}
-	resolve := func(patterns []string) []fileRef {
+	var problem func(raw, msg string)
+	resolve := func(base string, patterns []string, seen map[string]bool) []fileRef {
 		var out []fileRef
-		seen := map[string]bool{}
 		for _, raw := range patterns {
-			pat, ok := toRepoPattern(st, raw)
+			pat, ok := toRepoPattern(st, base, raw)
 			if !ok {
+				problem(raw, fmt.Sprintf("absoluter Pfad liegt nicht unter PROM_MOUNT_PATH (%s)", st.MountPath))
 				continue
 			}
 			if !hasMeta(pat) {
 				if !seen[pat] {
 					seen[pat] = true
-					out = append(out, fileRef{Path: pat, Pattern: raw, Exists: all[pat]})
+					out = append(out, fileRef{Path: pat, Pattern: raw, Repo: pat, Exists: all[pat]})
 				}
 				continue
 			}
@@ -97,23 +127,60 @@ func (s *Server) resolveFiles(uid string) (rules, sd []fileRef) {
 					matches = append(matches, f)
 				}
 			}
+			if len(matches) == 0 && !hasAnyMatch(pat, seen) {
+				problem(raw, fmt.Sprintf("keine Datei im Repository passt auf %s", pat))
+			}
 			sort.Strings(matches)
 			for _, f := range matches {
 				seen[f] = true
-				out = append(out, fileRef{Path: f, Pattern: raw, Exists: true})
+				out = append(out, fileRef{Path: f, Pattern: raw, Repo: pat, Exists: true})
 			}
 		}
 		return out
 	}
-	rules = resolve(pc.RuleFiles)
-	var sdPatterns []string
-	for _, sc := range pc.ScrapeConfigs {
-		for _, f := range sc.FileSD {
-			sdPatterns = append(sdPatterns, f.Files...)
+	cfgDir := path.Dir(st.ConfigPath)
+	key := ""
+	problem = func(raw, msg string) {
+		if key != "" {
+			res.Problems = append(res.Problems, fmt.Sprintf("%s: %q – %s", key, raw, msg))
 		}
 	}
-	sd = resolve(sdPatterns)
-	return rules, sd
+	key = "rule_files"
+	res.Rules = resolve(cfgDir, pc.RuleFiles, map[string]bool{})
+	key = "scrape_config_files"
+	res.Scrape = resolve(cfgDir, pc.ScrapeConfigFiles, map[string]bool{st.ConfigPath: true})
+	key = "" // file_sd globs may legitimately match nothing yet
+
+	// file_sd paths in scrape config files are relative to that file (like Prometheus does it)
+	seen := map[string]bool{}
+	res.SD = resolve(cfgDir, main.sdPatterns(), seen)
+	for _, f := range res.Scrape {
+		b, ok, _, _ := s.effective(uid, f.Path)
+		if !ok {
+			continue
+		}
+		var jd jobsDoc
+		_ = yaml.Unmarshal(b, &jd)
+		res.SD = append(res.SD, resolve(path.Dir(f.Path), jd.sdPatterns(), seen)...)
+	}
+	return res
+}
+
+func refPaths(refs []fileRef) []string {
+	out := make([]string, len(refs))
+	for i, r := range refs {
+		out[i] = r.Path
+	}
+	return out
+}
+
+func hasAnyMatch(pat string, seen map[string]bool) bool {
+	for f := range seen {
+		if m, _ := path.Match(pat, f); m {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) storeDraft(uid, p string, content []byte) error {
@@ -156,7 +223,37 @@ func (s *Server) validate(ctx context.Context, uid string) (*ValidationResult, e
 		}
 	}
 	st := s.settings.Get()
-	rules, _ := s.resolveFiles(uid)
+	resolved := s.resolveFiles(uid)
+	rules := resolved.Rules
+	for _, pr := range resolved.Problems {
+		fmt.Fprintf(&out, "Hinweis: %s\n", pr)
+	}
+	// job names must be unique across prometheus.yml and all scrape_config_files
+	seenJobs := map[string]string{}
+	for _, f := range append([]string{st.ConfigPath}, refPaths(resolved.Scrape)...) {
+		b, err := os.ReadFile(filepath.Join(tmp, filepath.FromSlash(f)))
+		if err != nil {
+			if f != st.ConfigPath {
+				res.OK = false
+				fmt.Fprintf(&out, "Scrape-Datei %s existiert nicht\n", f)
+			}
+			continue
+		}
+		var jd struct {
+			ScrapeConfigs []struct {
+				JobName string `yaml:"job_name"`
+			} `yaml:"scrape_configs"`
+		}
+		_ = yaml.Unmarshal(b, &jd)
+		for _, j := range jd.ScrapeConfigs {
+			if first, dup := seenJobs[j.JobName]; dup {
+				res.OK = false
+				fmt.Fprintf(&out, "Job %q gibt es mehrfach: in %s und %s\n", j.JobName, first, f)
+			} else {
+				seenJobs[j.JobName] = f
+			}
+		}
+	}
 	promtool, err := exec.LookPath(s.cfg.PromtoolPath)
 	res.Promtool = err == nil
 	if !res.Promtool {
@@ -178,6 +275,18 @@ func (s *Server) validate(ctx context.Context, uid string) (*ValidationResult, e
 	if _, err := os.Stat(filepath.Join(tmp, st.ConfigPath)); err == nil {
 		run("check", "config", "--syntax-only", "--lint=none", st.ConfigPath)
 		res.Checked = append(res.Checked, st.ConfigPath)
+	}
+	// --syntax-only skips scrape_config_files. A scrape config file has the
+	// same shape as a config with only scrape_configs, so check each directly.
+	var scrapeFiles []string
+	for _, f := range resolved.Scrape {
+		if _, err := os.Stat(filepath.Join(tmp, f.Path)); err == nil {
+			scrapeFiles = append(scrapeFiles, f.Path)
+		}
+	}
+	if len(scrapeFiles) > 0 {
+		run(append([]string{"check", "config", "--syntax-only", "--lint=none"}, scrapeFiles...)...)
+		res.Checked = append(res.Checked, scrapeFiles...)
 	}
 	var ruleFiles []string
 	for _, f := range rules {
@@ -256,8 +365,7 @@ func (s *Server) createRuleFile(uid, name string) (string, error) {
 	if err := s.storeDraft(uid, p, []byte("groups: []\n")); err != nil {
 		return "", err
 	}
-	rules, _ := s.resolveFiles(uid)
-	for _, f := range rules {
+	for _, f := range s.resolveFiles(uid).Rules {
 		if f.Path == p {
 			return p, nil
 		}

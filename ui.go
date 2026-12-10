@@ -26,6 +26,7 @@ type templates struct{ t *template.Template }
 
 func loadTemplates(fsys fs.FS) (*templates, error) {
 	t, err := template.New("").Funcs(template.FuncMap{
+		"base": path.Base,
 		"short": func(s string) string {
 			if len(s) > 8 {
 				return s[:8]
@@ -213,203 +214,6 @@ func intParam(r *http.Request, name string) int {
 	return i
 }
 
-// ======================================================================= jobs
-
-type JobRow struct {
-	Index                        int
-	Name, Scheme, Path, Interval string
-	Targets                      []string
-	StaticCount                  int
-	SD                           []string
-	Auth                         bool
-	Relabel                      int
-}
-
-type JobsData struct {
-	ConfigPath string
-	Exists     bool
-	ParseError string
-	Query      string
-	Jobs       []JobRow
-	Total      int
-}
-
-func (s *Server) configRoot(uid string) (*yaml.Node, bool, error) {
-	doc, exists, err := s.loadDoc(uid, s.settings.Get().ConfigPath)
-	if err != nil {
-		return nil, exists, err
-	}
-	return docRoot(doc, yaml.MappingNode), exists, nil
-}
-
-func (s *Server) pageJobs(w http.ResponseWriter, r *http.Request) {
-	s.renderJobs(w, r, "", "")
-}
-
-func (s *Server) renderJobs(w http.ResponseWriter, r *http.Request, flash, flashErr string) {
-	u := userFrom(r)
-	p := s.newPage(r, "jobs", "Scrape-Jobs")
-	p.Flash, p.FlashErr = flash, flashErr
-	d := &JobsData{ConfigPath: p.Settings.ConfigPath, Query: strings.TrimSpace(r.FormValue("q"))}
-	root, exists, err := s.configRoot(u.Sub)
-	d.Exists = exists
-	if err != nil {
-		d.ParseError = err.Error()
-	} else {
-		gi := mapStr(mapGet(root, "global"), "scrape_interval")
-		if sc := mapGet(root, "scrape_configs"); sc != nil {
-			d.Total = len(sc.Content)
-			for i, j := range sc.Content {
-				if d.Query != "" && !strings.Contains(strings.ToLower(nodeYAML(j)), strings.ToLower(d.Query)) {
-					continue
-				}
-				row := JobRow{Index: i, Name: mapStr(j, "job_name"), Scheme: mapStr(j, "scheme"), Path: mapStr(j, "metrics_path"),
-					Interval: mapStr(j, "scrape_interval"), Auth: mapGet(j, "basic_auth") != nil || mapGet(j, "authorization") != nil}
-				if row.Scheme == "" {
-					row.Scheme = "http"
-				}
-				if row.Path == "" {
-					row.Path = "/metrics"
-				}
-				if row.Interval == "" {
-					row.Interval = gi
-				}
-				if row.Interval == "" {
-					row.Interval = "1m"
-				}
-				if sc := mapGet(j, "static_configs"); sc != nil {
-					for _, g := range sc.Content {
-						row.Targets = append(row.Targets, mapList(g, "targets")...)
-					}
-				}
-				row.StaticCount = len(row.Targets)
-				if len(row.Targets) > 6 {
-					row.Targets = row.Targets[:6]
-				}
-				for _, k := range mapKeys(j) {
-					if strings.HasSuffix(k, "_sd_configs") {
-						row.SD = append(row.SD, strings.TrimSuffix(k, "_sd_configs"))
-					}
-				}
-				if rl := mapGet(j, "relabel_configs"); rl != nil {
-					row.Relabel = len(rl.Content)
-				}
-				d.Jobs = append(d.Jobs, row)
-			}
-		}
-	}
-	p.Data = d
-	s.render(w, p)
-}
-
-func (s *Server) prepJobForm(uid string, f *JobForm) *JobForm {
-	if root, _, err := s.configRoot(uid); err == nil {
-		g := mapGet(root, "global")
-		f.GlobalInterval, f.GlobalTimeout = mapStr(g, "scrape_interval"), mapStr(g, "scrape_timeout")
-	}
-	f.Actions = relabelActions
-	for _, sn := range jobSnippets {
-		f.Snippets = append(f.Snippets, sn.Name)
-	}
-	return f
-}
-
-func (s *Server) jobEdit(w http.ResponseWriter, r *http.Request) {
-	u := userFrom(r)
-	i := intParam(r, "i")
-	f := &JobForm{Index: -1, HonorTimestamps: true, Static: []TargetGroupForm{{ID: newID()}}}
-	if i >= 0 {
-		root, _, err := s.configRoot(u.Sub)
-		sc := mapGet(root, "scrape_configs")
-		if err != nil || sc == nil || i >= len(sc.Content) {
-			http.Error(w, "Job nicht gefunden", http.StatusNotFound)
-			return
-		}
-		f = jobFormFromNode(sc.Content[i])
-		f.Index = i
-		if r.FormValue("dup") != "" {
-			f.Index = -1
-			f.JobName += "-kopie"
-		}
-	}
-	s.fragment(w, "job_edit", s.prepJobForm(u.Sub, f))
-}
-
-func (s *Server) jobSave(w http.ResponseWriter, r *http.Request) {
-	u := userFrom(r)
-	_ = r.ParseForm()
-	f := jobFormFromRequest(r)
-	cfg := s.settings.Get().ConfigPath
-	var oldName string
-	err := s.editDoc(u.Sub, cfg, func(doc *yaml.Node) error {
-		root := docRoot(doc, yaml.MappingNode)
-		sc := mapGet(root, "scrape_configs")
-		if sc == nil || sc.Kind != yaml.SequenceNode {
-			mapSet(root, "scrape_configs", seqNode())
-			sc = mapGet(root, "scrape_configs")
-		}
-		for i, j := range sc.Content {
-			if i != f.Index && mapStr(j, "job_name") == f.JobName {
-				return fmt.Errorf("Ein Job %q existiert bereits", f.JobName)
-			}
-		}
-		var orig *yaml.Node
-		if f.Index >= 0 {
-			if f.Index >= len(sc.Content) {
-				return errors.New("Job existiert nicht mehr (wurde zwischenzeitlich geändert?)")
-			}
-			orig = sc.Content[f.Index]
-			oldName = mapStr(orig, "job_name")
-		}
-		n, err := f.toNode(orig)
-		if err != nil {
-			return err
-		}
-		if orig != nil {
-			mergeNode(orig, n)
-		} else {
-			sc.Content = append(sc.Content, n)
-			sc.Style = 0
-		}
-		return nil
-	})
-	if err != nil {
-		f.Error = err.Error()
-		s.formError(w, "job_edit", s.prepJobForm(u.Sub, f))
-		return
-	}
-	switch {
-	case f.Index < 0:
-		s.drafts.AddLog(u.Sub, "Job hinzugefügt: "+f.JobName)
-	case oldName != f.JobName:
-		s.drafts.AddLog(u.Sub, fmt.Sprintf("Job umbenannt: %s → %s", oldName, f.JobName))
-	default:
-		s.drafts.AddLog(u.Sub, "Job geändert: "+f.JobName)
-	}
-	s.renderJobs(w, r, "Job „"+f.JobName+"“ gespeichert – noch nicht committet", "")
-}
-
-func (s *Server) jobDelete(w http.ResponseWriter, r *http.Request) {
-	u := userFrom(r)
-	i := intParam(r, "i")
-	var name string
-	err := s.editDoc(u.Sub, s.settings.Get().ConfigPath, func(doc *yaml.Node) error {
-		sc := mapGet(docRoot(doc, yaml.MappingNode), "scrape_configs")
-		if sc == nil || i < 0 || i >= len(sc.Content) {
-			return errors.New("Job nicht gefunden")
-		}
-		name = mapStr(sc.Content[i], "job_name")
-		sc.Content = slices.Delete(sc.Content, i, i+1)
-		return nil
-	})
-	if err != nil {
-		s.renderJobs(w, r, "", err.Error())
-		return
-	}
-	s.drafts.AddLog(u.Sub, "Job gelöscht: "+name)
-	s.renderJobs(w, r, "Job „"+name+"“ gelöscht – noch nicht committet", "")
-}
-
 type relabelRow struct {
 	Prefix  string
 	R       RelabelForm
@@ -470,6 +274,7 @@ type RulesData struct {
 	Alerts, Records int
 	Query           string
 	ConfigPath      string
+	Problems        []string
 }
 
 func (s *Server) ruleGroups(uid, file string) (*yaml.Node, error) {
@@ -487,8 +292,9 @@ func (s *Server) renderRules(w http.ResponseWriter, r *http.Request, flash, flas
 	p := s.newPage(r, "rules", "Alerts & Regeln")
 	p.Flash, p.FlashErr = flash, flashErr
 	d := &RulesData{Query: strings.ToLower(strings.TrimSpace(r.FormValue("q"))), ConfigPath: p.Settings.ConfigPath}
-	rules, _ := s.resolveFiles(u.Sub)
-	for _, rf := range rules {
+	resolved := s.resolveFiles(u.Sub)
+	d.Problems = resolved.Problems
+	for _, rf := range resolved.Rules {
 		fv := RuleFileView{Path: rf.Path, Pattern: rf.Pattern, Exists: rf.Exists}
 		if rf.Exists {
 			groups, err := s.ruleGroups(u.Sub, rf.Path)
@@ -782,9 +588,9 @@ func (s *Server) renderTargets(w http.ResponseWriter, r *http.Request, flash str
 	p := s.newPage(r, "targets", "Targets")
 	p.Flash = flash
 	d := &TargetsData{}
-	_, sd := s.resolveFiles(u.Sub)
-	root, _, _ := s.configRoot(u.Sub)
-	sc := mapGet(root, "scrape_configs")
+	st := s.settings.Get()
+	sd := s.resolveFiles(u.Sub).SD
+	jobs, _ := s.loadJobs(u.Sub)
 	for _, f := range sd {
 		v := SDView{Path: f.Path, Pattern: f.Pattern, Exists: f.Exists}
 		if f.Exists {
@@ -800,30 +606,32 @@ func (s *Server) renderTargets(w http.ResponseWriter, r *http.Request, flash str
 				}
 			}
 		}
-		if sc != nil {
-			for _, j := range sc.Content {
-				if fsd := mapGet(j, "file_sd_configs"); fsd != nil {
-					for _, c := range fsd.Content {
-						if slices.Contains(mapList(c, "files"), f.Pattern) && !slices.Contains(v.UsedBy, mapStr(j, "job_name")) {
-							v.UsedBy = append(v.UsedBy, mapStr(j, "job_name"))
-						}
+		// which jobs use this file (paths are relative to the job's file)
+		for _, j := range jobs {
+			name := mapStr(j.Node, "job_name")
+			if fsd := mapGet(j.Node, "file_sd_configs"); fsd != nil && !slices.Contains(v.UsedBy, name) {
+				for _, c := range fsd.Content {
+					if slices.ContainsFunc(mapList(c, "files"), func(raw string) bool {
+						rp, ok := toRepoPattern(st, path.Dir(j.File), raw)
+						return ok && rp == f.Repo
+					}) {
+						v.UsedBy = append(v.UsedBy, name)
+						break
 					}
 				}
 			}
 		}
 		d.Files = append(d.Files, v)
 	}
-	if sc != nil {
-		for i, j := range sc.Content {
-			row := JobRow{Index: i, Name: mapStr(j, "job_name")}
-			if st := mapGet(j, "static_configs"); st != nil {
-				for _, g := range st.Content {
-					row.Targets = append(row.Targets, mapList(g, "targets")...)
-				}
+	for _, j := range jobs {
+		row := JobRow{File: j.File, Index: j.Index, Name: mapStr(j.Node, "job_name")}
+		if st := mapGet(j.Node, "static_configs"); st != nil {
+			for _, g := range st.Content {
+				row.Targets = append(row.Targets, mapList(g, "targets")...)
 			}
-			if len(row.Targets) > 0 {
-				d.Jobs = append(d.Jobs, row)
-			}
+		}
+		if len(row.Targets) > 0 {
+			d.Jobs = append(d.Jobs, row)
 		}
 	}
 	p.Data = d
@@ -996,6 +804,7 @@ func (s *Server) sectionDelete(w http.ResponseWriter, r *http.Request) {
 
 type FilesData struct {
 	Files      []string
+	Other      []string // further YAML/JSON files in the repo
 	Open       string
 	Content    string
 	Exists     bool
@@ -1011,8 +820,8 @@ func (s *Server) renderFiles(w http.ResponseWriter, r *http.Request, file string
 	p := s.newPage(r, "files", "YAML-Dateien")
 	p.Flash, p.FlashErr = flash, flashErr
 	d := &FilesData{Files: []string{p.Settings.ConfigPath}}
-	rules, sd := s.resolveFiles(u.Sub)
-	for _, f := range append(rules, sd...) {
+	rf := s.resolveFiles(u.Sub)
+	for _, f := range slices.Concat(rf.Rules, rf.Scrape, rf.SD) {
 		if !slices.Contains(d.Files, f.Path) {
 			d.Files = append(d.Files, f.Path)
 		}
@@ -1022,6 +831,12 @@ func (s *Server) renderFiles(w http.ResponseWriter, r *http.Request, file string
 			d.Files = append(d.Files, f)
 		}
 	}
+	for _, f := range s.repo.ListFiles() {
+		if _, err := safeRepoPath(f); err == nil && !slices.Contains(d.Files, f) {
+			d.Other = append(d.Other, f)
+		}
+	}
+	slices.Sort(d.Other)
 	if file != "" {
 		if f, err := safeRepoPath(file); err != nil {
 			p.FlashErr = err.Error()
@@ -1140,8 +955,8 @@ func (s *Server) pageHistory(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	p := s.newPage(r, "history", "Historie")
 	d := &HistoryData{File: r.FormValue("file"), Files: []string{p.Settings.ConfigPath}}
-	rules, sd := s.resolveFiles(u.Sub)
-	for _, f := range append(rules, sd...) {
+	rf := s.resolveFiles(u.Sub)
+	for _, f := range slices.Concat(rf.Rules, rf.Scrape, rf.SD) {
 		if f.Exists && !slices.Contains(d.Files, f.Path) {
 			d.Files = append(d.Files, f.Path)
 		}
