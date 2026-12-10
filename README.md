@@ -91,21 +91,27 @@ steuern will, speichert dort nichts (oder löscht die Datei im Volume).
 
 ### SSL-Zertifikate (interne CA)
 
-Die `compose.yml` mountet `/etc/ssl/certs` vom Host in den Container. Vertraut der Host
-eurer internen CA, vertraut ihr auch die App, für git, den OIDC-Login und die Gitea-API.
-Beim Start baut die App daraus ein Bundle (`/data/ca-bundle.pem`) und gibt es git und Go
-explizit mit. So spielt es keine Rolle, welche Distribution der Host hat:
+Die App vertraut den CA-Zertifikaten, die unter `/certs` liegen (`*.crt`, `*.pem`, `*.cer`, PEM-Format).
+Am einfachsten wird das CA-Bundle des Hosts direkt hineingemountet, so ist es in der `compose.yml` schon eingetragen:
 
-| Host | Was gemountet werden muss |
-|---|---|
-| Debian, Ubuntu | `/etc/ssl/certs:/etc/ssl/certs:ro` (enthält `ca-certificates.crt`) |
-| RHEL, Rocky, Alma, Fedora | zusätzlich `/etc/pki/ca-trust/extracted/pem:/etc/pki/ca-trust/extracted/pem:ro`, weil `/etc/ssl/certs/ca-bundle.crt` dort nur ein Symlink ist |
+```yaml
+volumes:
+  - /etc/ssl/certs/ca-certificates.crt:/certs/ca.crt:ro      # Debian/Ubuntu
+  # - /etc/pki/tls/certs/ca-bundle.crt:/certs/ca.crt:ro      # RHEL/Rocky/Alma/Fedora
+```
 
-Im Log steht beim Start z.B. `CA-Zertifikate: 140 aus /etc/ssl/certs/ca-certificates.crt`.
-Zeigt eine Datei auf einen Pfad, der im Container fehlt, nennt eine `WARNUNG` den Mount, der fehlt.
+Statt des ganzen Bundles geht auch nur die Firmen-CA, z.B. `./firmen-ca.crt:/certs/firmen-ca.crt:ro`.
+Beim Start baut die App aus den System-CAs des Images und `/certs` ein Bundle (`/data/ca-bundle.pem`)
+und gibt es git und Go explizit mit. Im Log steht dann:
 
-Alternativ lassen sich einzelne CA-Dateien (PEM) über `EXTRA_CA_CERTS` einbinden, z.B.
-`./firmen-ca.crt:/certs/firmen-ca.crt:ro` plus `EXTRA_CA_CERTS: /certs`.
+```
+level=INFO msg="CA-Zertifikate eingelesen" file=/certs/ca.crt count=140 ...
+level=INFO msg="CA-Bundle für git und OIDC erstellt" file=/data/ca-bundle.pem count=146
+```
+
+Fehlen diese Zeilen, läuft noch ein altes Image (`docker compose up -d --build`).
+Ein über `/etc/ssl/certs` gemountetes Verzeichnis wird auch erkannt, ist aber unnötig.
+
 Die Server-Kette zeigt:
 
 ```bash
@@ -120,7 +126,7 @@ Bearbeiten und Committen darf jeder angemeldete Benutzer. Die Seite **Git-Anbind
 * Sind `ADMIN_USERS` **und** `ADMIN_GROUPS` leer (Default), ist jeder Admin.
 * Sonst ist Admin, wessen Benutzername/E-Mail in `ADMIN_USERS` steht oder wer eine Gruppe aus `ADMIN_GROUPS` hat.
 * Ist man kein Admin, zeigt die Seite an, was konfiguriert ist und welche Benutzerdaten und Gruppen
-  vom Login angekommen sind. Das Container-Log enthält bei jedem Login dieselbe Information.
+  vom Login angekommen sind. Das Container-Log enthält bei jedem Login dieselbe Information (`msg=Login`).
 * Mit `AUTH_MODE=none` ist man immer Admin.
 
 ![Kein Admin](docs/settings-noadmin.png)
@@ -164,7 +170,9 @@ targets/
 | `GIT_BOT_NAME`, `GIT_BOT_EMAIL` | | Committer-Identität |
 | `SYNC_INTERVAL` | `60s` | Wie oft der Stand aus Git geholt wird |
 | `DATA_DIR` | `/data` | Arbeitskopie, Entwürfe, Einstellungen |
-| `EXTRA_CA_CERTS` | `/certs` | Zusätzliche CA-Zertifikate (PEM-Datei oder Verzeichnis), optional |
+| `EXTRA_CA_CERTS` | `/certs` | CA-Zertifikate (PEM-Datei oder Verzeichnis) |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_FORMAT` | `text` | `text` oder `json` (slog) |
 
 ## Wie kommen die Änderungen zu Prometheus?
 

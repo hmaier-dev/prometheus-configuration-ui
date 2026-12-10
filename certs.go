@@ -5,7 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -79,66 +79,68 @@ func setupCACerts(extra, dataDir string) {
 			sysCount += add(b)
 		}
 		if missing > 0 {
-			log.Printf("WARNUNG: %d Dateien in %s nicht lesbar (Symlinks auf Pfade, die nur auf dem Host existieren?)", missing, systemCertDir)
+			slog.Warn("Dateien im CA-Verzeichnis nicht lesbar (Symlinks auf Pfade, die nur auf dem Host existieren?)",
+				"dir", systemCertDir, "count", missing)
 		}
 		if sysCount > 0 {
 			source = systemCertDir + "/*"
 		}
 	}
-	if source == "" {
-		log.Printf("WARNUNG: keine CA-Zertifikate gefunden (weder Bundle in %s noch Einzelzertifikate in %s). "+
-			"HTTPS-Verbindungen zu Gitea/OIDC werden scheitern.", strings.Join(systemBundles, ", "), systemCertDir)
-	} else {
-		log.Printf("CA-Zertifikate: %d aus %s", sysCount, source)
+	if source != "" {
+		slog.Info("System-CA-Zertifikate gefunden", "source", source, "count", sysCount)
 	}
 
 	added := 0
 	for _, f := range certFiles(extra) {
 		b, err := os.ReadFile(f)
 		if err != nil {
-			log.Printf("CA-Zertifikat %s nicht lesbar: %v", f, err)
+			slog.Warn("CA-Datei nicht lesbar", "file", f, "err", err)
 			continue
 		}
 		n, subjects := countCerts(b)
 		if n == 0 {
-			log.Printf("WARNUNG: %s enthält kein PEM-Zertifikat (DER? dann: openssl x509 -inform der -in %s -out %s.pem)", f, f, f)
+			slog.Warn("CA-Datei enthält kein PEM-Zertifikat (DER? dann mit openssl x509 -inform der umwandeln)", "file", f)
 			continue
 		}
 		added += add(b)
-		log.Printf("Zusätzliche CA aus %s: %s", f, strings.Join(subjects, "; "))
+		if len(subjects) > 3 {
+			subjects = append(subjects[:3], "…")
+		}
+		slog.Info("CA-Zertifikate eingelesen", "file", f, "count", n, "subjects", strings.Join(subjects, "; "))
 	}
 	if bundle.Len() == 0 {
+		slog.Error("keine CA-Zertifikate gefunden, HTTPS (git clone, OIDC) wird scheitern; "+
+			"CA-Datei mounten, z.B. /etc/ssl/certs/ca-certificates.crt:/certs/ca.crt:ro",
+			"EXTRA_CA_CERTS", extra, "searched", strings.Join(systemBundles, ", "))
 		return
 	}
 
 	out := filepath.Join(dataDir, "ca-bundle.pem")
 	if err := os.WriteFile(out, bundle.Bytes(), 0o644); err != nil {
-		log.Printf("CA-Bundle konnte nicht geschrieben werden: %v", err)
+		slog.Error("CA-Bundle konnte nicht geschrieben werden", "file", out, "err", err)
 		return
 	}
+	// git (libcurl) and Go's crypto/x509 both honour these variables
 	os.Setenv("GIT_SSL_CAINFO", out)
 	os.Setenv("SSL_CERT_FILE", out)
-	if added > 0 {
-		log.Printf("CA-Bundle %s: %d System-CAs + %d zusätzliche", out, sysCount, added)
-	}
+	slog.Info("CA-Bundle für git und OIDC erstellt", "file", out, "count", sysCount+added)
 }
 
 // warnDangling explains the common case of a host directory mounted into the
 // container whose files are symlinks to paths that only exist on the host
 // (RHEL: /etc/ssl/certs/ca-bundle.crt -> /etc/pki/ca-trust/...).
 func warnDangling(p string, err error) {
+	if os.IsPermission(err) {
+		slog.Warn("CA-Bundle nicht lesbar (Rechte?)", "file", p, "err", err)
+		return
+	}
 	if !os.IsNotExist(err) {
-		if !os.IsPermission(err) {
-			return
-		}
-		log.Printf("WARNUNG: %s nicht lesbar (Rechte?): %v", p, err)
 		return
 	}
 	target, lerr := os.Readlink(p)
 	// Alpine's /etc/ssl/cert.pem points into /etc/ssl/certs: covered by the mount itself
 	if lerr == nil && !strings.HasPrefix(resolveLink(p, target), systemCertDir+"/") {
-		log.Printf("WARNUNG: %s zeigt auf %s, das im Container fehlt. Ziel zusätzlich mounten, "+
-			"z.B. %s:%s:ro", p, target, filepath.Dir(resolveLink(p, target)), filepath.Dir(resolveLink(p, target)))
+		slog.Warn("CA-Bundle ist ein Symlink auf einen Pfad, der im Container fehlt", "file", p, "target", target)
 	}
 }
 

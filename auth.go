@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,7 +75,7 @@ func NewAuth(cfg AppConfig) (*Auth, error) {
 		}
 	case "proxy":
 	case "none":
-		log.Println("WARNUNG: AUTH_MODE=none - keine Authentifizierung, alle Commits laufen auf", cfg.DevUserName)
+		slog.Warn("AUTH_MODE=none: keine Authentifizierung, alle Commits laufen auf den Dev-User", "user", cfg.DevUserName)
 	default:
 		return nil, fmt.Errorf("unbekannter AUTH_MODE %q (oidc|proxy|none)", cfg.AuthMode)
 	}
@@ -235,7 +235,7 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	fail := func(msg string, err error) {
-		log.Printf("login failed: %s: %v", msg, err)
+		slog.Warn("Login fehlgeschlagen", "reason", msg, "err", err)
 		http.Error(w, "Anmeldung fehlgeschlagen: "+msg, http.StatusUnauthorized)
 	}
 	p, err := a.oidcProvider(r.Context())
@@ -305,7 +305,7 @@ func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		u.Groups = splitList(g)
 	}
 	a.setCookie(w, sessionCookie, a.sign(u), 12*3600)
-	log.Printf("login: %s (username=%q, email=%q, groups=%v, admin=%v)", u.Name, u.Username, u.Email, u.Groups, a.IsAdmin(&u))
+	slog.Info("Login", "name", u.Name, "username", u.Username, "email", u.Email, "groups", u.Groups, "admin", a.IsAdmin(&u))
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

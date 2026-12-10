@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -122,7 +122,7 @@ func (s *Server) render(w http.ResponseWriter, p *Page) {
 		view = "not_ready"
 	}
 	if err := s.tmpl.t.ExecuteTemplate(&buf, view, p); err != nil {
-		log.Printf("template %s: %v", view, err)
+		slog.Error("Template rendern", "template", view, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -130,14 +130,14 @@ func (s *Server) render(w http.ResponseWriter, p *Page) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := s.tmpl.t.ExecuteTemplate(w, "layout", p); err != nil {
-		log.Printf("layout: %v", err)
+		slog.Error("Template rendern", "template", "layout", "err", err)
 	}
 }
 
 func (s *Server) fragment(w http.ResponseWriter, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.t.ExecuteTemplate(w, name, data); err != nil {
-		log.Printf("fragment %s: %v", name, err)
+		slog.Error("Template rendern", "template", name, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
@@ -196,7 +196,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.Sync(r.Context()); err != nil {
-		log.Printf("sync: %v", err)
+		slog.Error("git sync fehlgeschlagen", "err", err)
 	}
 	w.Header().Set("HX-Refresh", "true")
 }
