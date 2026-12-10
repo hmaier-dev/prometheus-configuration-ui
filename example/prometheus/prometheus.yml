@@ -1,0 +1,39 @@
+# Prometheus-Konfiguration – wird über die Config UI gepflegt
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  external_labels:
+    cluster: prod-1
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # Prometheus überwacht sich selbst
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # Alle Linux-Server
+  - job_name: node
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - srv-app-01:9100
+          - srv-app-02:9100
+        labels:
+          env: prod
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: '([^:]+):\d+'
+        target_label: hostname
+
+  # Webserver aus Datei (file_sd)
+  - job_name: nginx
+    file_sd_configs:
+      - files: ['targets/nginx.yml']

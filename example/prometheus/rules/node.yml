@@ -1,0 +1,21 @@
+groups:
+  - name: node
+    rules:
+      # Host nicht erreichbar
+      - alert: InstanceDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Instanz {{ $labels.instance }} ist down"
+          description: "{{ $labels.instance }} vom Job {{ $labels.job }} antwortet seit 5 Minuten nicht."
+      - alert: HighCPU
+        expr: 100 - avg by(instance)(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100 > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hohe CPU-Last auf {{ $labels.instance }}"
+      - record: instance:node_cpu:rate5m
+        expr: avg by(instance)(rate(node_cpu_seconds_total{mode!="idle"}[5m]))

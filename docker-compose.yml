@@ -1,0 +1,13 @@
+services:
+  promgui:
+    build: .
+    image: promgui:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file: .env
+    volumes:
+      - promgui-data:/data   # Klon des Repos, Entwürfe der Nutzer, Einstellungen
+
+volumes:
+  promgui-data: {}
