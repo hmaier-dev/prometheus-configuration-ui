@@ -222,7 +222,7 @@
 {{end}}
 
 {{define "row_filesd"}}
-<div data-row class="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_140px_auto] {{if .New}}border-prom ring-2 ring-orange-100{{else}}border-slate-200{{end}}">
+<div data-row class="grid gap-2 rounded-md border p-3 sm:grid-cols-[minmax(0,1fr)_140px_auto] {{if .New}}border-prom ring-2 ring-orange-100{{else}}border-slate-200{{end}}">
   <input type="hidden" name="filesd_id" value="{{.ID}}">
   <div><label class="label">Dateien <span class="font-normal text-slate-400">– eine pro Zeile, Globs erlaubt, relativ zur Datei des Jobs</span></label>
     <textarea class="input code" rows="{{rows .Files 1}}" name="filesd_files_{{.ID}}" placeholder="targets/web.yml" {{if .New}}autofocus{{end}}>{{.Files}}</textarea>
